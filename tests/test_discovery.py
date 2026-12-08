@@ -1,12 +1,13 @@
 import difflib
 import json
+import os
 import sqlite3
 
 import pytest
 
 from backend import discovery
 from backend.event_store import EventStore
-from backend.policy import load_policy
+from backend.policy import PolicyDenied, load_policy
 from backend.provider import Patch, Proposal, ProviderResult, Review, Usage
 from backend.tick import reduce_tick
 
@@ -71,7 +72,21 @@ def test_goal_discovers_repairs_and_keeps_git_evidence(tmp_path, live_policy, mo
     db = tmp_path / "run.db"
     evidence = tmp_path / "evidence"
     store = EventStore(db, reduce_tick)
+    read_candidate = discovery.read_candidate
+    worktrees = []
+
+    def observe_candidate(root):
+        if root != discovery.ROOT:
+            assert (root / ".git").is_dir()
+            assert discovery.git(root, "rev-parse", "--show-toplevel") == str(root)
+            worktrees.append(root)
+        return read_candidate(root)
+
+    monkeypatch.setattr(discovery, "read_candidate", observe_candidate)
     result = discovery.run_discovery(store, live_policy, evidence)
+    assert len(worktrees) == 3
+    assert all(not root.exists() for root in worktrees)
+    assert discovery.git(evidence, "worktree", "list", "--porcelain").count("worktree ") == 1
     assert result["discovered"] == 2
     assert result["completed"] == ["adult-boundary", "double-coverage"]
     assert result["head_sha"] == discovery.git(evidence, "rev-parse", "main")
@@ -128,16 +143,79 @@ def test_exhausted_rework_does_not_advance_main(tmp_path, live_policy, monkeypat
     assert events[-1][2]["state"] == "BLOCKED"
 
 
-def test_patch_cannot_change_other_files_or_add_untrusted_code():
-    baseline = discovery.read_candidate(discovery.ROOT)
-    source = baseline[0]
-    finding = discovery.BOUNDARY
-    allowed = patch_for(finding.path, source, source.replace("age > 18", "age >= 18"))
-    extra = patch_for("elsewhere.py", "x = 1\n", "x = 2\n")
-    with pytest.raises(ValueError, match="unexpected patch paths"):
-        discovery.apply_candidate(baseline, Patch(allowed.diff + extra.diff, allowed.changed_files), finding)
+@pytest.fixture
+def candidate_repo(tmp_path):
+    discovery.git(tmp_path, "init", "--template=")
+    discovery.write_fixture(tmp_path, *discovery.read_candidate(discovery.ROOT))
+    discovery.git(tmp_path, "add", "--", *discovery.PATHS)
+    return tmp_path
+
+
+@pytest.mark.parametrize("outside", ["elsewhere.py", "../outside.py", ".git/config", "fixtures/demo-repo/.git/config"])
+def test_patch_cannot_write_outside_authorized_paths(candidate_repo, live_policy, outside):
+    path = discovery.SOURCE_PATH
+    source = (candidate_repo / path).read_text()
+    allowed = patch_for(path, source, source.replace("age > 18", "age >= 18"))
+    extra = patch_for(outside, "x = 1\n", "x = 2\n")
+    with pytest.raises(PolicyDenied):
+        discovery.apply_candidate(
+            candidate_repo, Patch(allowed.diff + extra.diff, allowed.changed_files),
+            discovery.BOUNDARY, live_policy,
+        )
+    assert (candidate_repo / path).read_text() == source
+    assert not (candidate_repo.parent / "outside.py").exists()
+
+
+@pytest.mark.parametrize("link", ["symbolic", "hard"])
+def test_candidate_rejects_linked_fixture_files(candidate_repo, live_policy, link):
+    target = candidate_repo / discovery.SOURCE_PATH
+    source = target.read_text()
+    outside = candidate_repo.parent / "outside.py"
+    outside.write_text(source)
+    target.unlink()
+    if link == "symbolic":
+        target.symlink_to(outside)
+    else:
+        os.link(outside, target)
+    patch = patch_for(discovery.SOURCE_PATH, source, source.replace("age > 18", "age >= 18"))
+    with pytest.raises(PolicyDenied, match="links?"):
+        discovery.apply_candidate(candidate_repo, patch, discovery.BOUNDARY, live_policy)
+    assert outside.read_text() == source
+
+
+def test_patch_cannot_add_untrusted_code(candidate_repo, live_policy):
+    path = discovery.SOURCE_PATH
+    source = (candidate_repo / path).read_text()
     with pytest.raises(KeyError):
-        discovery.apply_candidate(baseline, patch_for(finding.path, source, "import os\n" + source), finding)
+        discovery.apply_candidate(
+            candidate_repo, patch_for(path, source, "import os\n" + source),
+            discovery.BOUNDARY, live_policy,
+        )
+
+
+def test_cleanup_failure_is_recorded_and_retried_at_next_tick(tmp_path, live_policy, monkeypatch):
+    monkeypatch.setattr(discovery, "GeminiAdapter", ScriptedGemini)
+    remove = discovery.shutil.rmtree
+    attempts = []
+
+    def fail_once(root):
+        attempts.append(root)
+        if len(attempts) == 1:
+            raise OSError("simulated cleanup failure")
+        remove(root)
+
+    monkeypatch.setattr(discovery.shutil, "rmtree", fail_once)
+    db = tmp_path / "run.db"
+    result = discovery.run_discovery(EventStore(db, reduce_tick), live_policy, tmp_path / "evidence")
+    events = events_for(db, result["correlation_id"])
+    cleanup = [(task, payload) for kind, task, payload in events
+               if kind == "tool.completed" and payload["operation"] == "worktree_cleanup"]
+    assert cleanup == [("adult-boundary", {
+        "operation": "worktree_cleanup", "status": "failed",
+        "worktree_id": attempts[0].name, "recovery": False,
+    })]
+    assert attempts[0] == attempts[2]
+    assert all(not root.exists() for root in attempts)
 
 
 def test_reviewer_recommendation_changes_the_next_implementation_agent(tmp_path, live_policy, monkeypatch):

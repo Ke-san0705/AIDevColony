@@ -1,20 +1,25 @@
 """Goal-driven discovery and bounded repair of the local eligibility fixture."""
 
 import ast
+import fcntl
 import json
 import os
+import shutil
 import subprocess
+import sys
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from hashlib import sha256
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from tempfile import mkdtemp
 from uuid import uuid4
 
 from backend.demo import BRANCH, REPOSITORY, ROOT, SOURCE_PATH, usage_payload
 from backend.event_store import EventStore
 from backend.events import Event, EventDraft, EventType, JsonValue
 from backend.execution_control import ExecutionControl
+from backend.fixture_checks import failed_cases
 from backend.gemini_adapter import GEMINI_MODELS, GeminiAdapter, GeminiSession, review_input
 from backend.policy import Operation, PolicyConfig, PolicyDenied
 from backend.provider import Patch, ProviderTimeout, Review, TestReport
@@ -73,11 +78,13 @@ def read_candidate(root: Path) -> tuple[str, list[tuple[str, int, int | bool]]]:
     return source, parsed
 
 
-def failed_cases(source: str, cases: list[tuple[str, int, int | bool]]) -> list[str]:
-    namespace = {}
-    # The caller supplies canonical source from SOURCE_BY_AST, never model text.
-    exec(source, namespace)
-    return [name for name, argument, expected in cases if namespace[name](argument) != expected]
+def verify_worktree(root: Path, snapshot: tuple[str, list], timeout: float) -> list[str]:
+    result = subprocess.run(
+        [sys.executable, "-I", "-B", str(Path(__file__).with_name("fixture_checks.py").resolve())],
+        cwd=root, input=json.dumps(snapshot), text=True, capture_output=True,
+        env={"PATH": os.defpath}, timeout=timeout, check=True,
+    )
+    return json.loads(result.stdout)
 
 
 def git(root: Path, *args: str, input_text: str | None = None) -> str:
@@ -103,20 +110,66 @@ def write_fixture(root: Path, source: str, cases: list[tuple[str, int, int | boo
     (root / CASES_PATH).write_text(f"[\n{lines}\n]\n")
 
 
-def apply_candidate(base: tuple[str, list], patch: Patch, finding: Finding) -> tuple[str, list]:
-    if patch.changed_files != (finding.path,) or len(patch.diff) > 16_384:
+@contextmanager
+def candidate_directory(pool: Path):
+    # Reconciliation and active checkouts share this lock across processes.
+    pool.mkdir(mode=0o700, exist_ok=True)
+    fd = os.open(pool, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
+def remove_candidate(root: Path, emit, *, recovery: bool) -> None:
+    try:
+        shutil.rmtree(root)
+    except OSError:
+        emit(EventType.TOOL_COMPLETED, {
+            "operation": "worktree_cleanup", "status": "failed",
+            "worktree_id": root.name, "recovery": recovery,
+        })
+
+
+def recover_candidates(pool: Path, emit) -> None:
+    with candidate_directory(pool):
+        for root in sorted(pool.glob("candidate-*")):
+            remove_candidate(root, emit, recovery=True)
+
+
+@contextmanager
+def candidate_worktree(pool: Path, evidence: Path, base_sha: str, emit):
+    with candidate_directory(pool):
+        root = Path(mkdtemp(prefix="candidate-", dir=pool))
+        try:
+            # evidence is the Git repository initialized by run_discovery with
+            # only canonical fixture data. Copy Git objects without hard links.
+            git(root, "clone", "--local", "--no-hardlinks", "--no-checkout", "--", str(evidence), ".")
+            git(root, "switch", "--detach", base_sha)
+            yield root
+        finally:
+            remove_candidate(root, emit, recovery=False)
+
+
+def apply_candidate(root: Path, patch: Patch, finding: Finding, policy: PolicyConfig) -> tuple[str, list]:
+    if finding.path not in PATHS or patch.changed_files != (finding.path,) or len(patch.diff) > 16_384:
         raise ValueError("patch must change only the finding's authorized file")
-    with TemporaryDirectory(prefix="adc-candidate-") as directory:
-        root = Path(directory)
-        write_fixture(root, *base)
-        stats = git(root, "apply", "--numstat", "-z", input_text=patch.diff)
-        if len(stats.split("\0")) != 2 or not stats.endswith(f"\t{finding.path}\0"):
-            raise ValueError("unexpected patch paths")
-        git(root, "apply", f"--include={finding.path}", input_text=patch.diff)
-        target = root / finding.path
-        if target.is_symlink() or not target.is_file():
-            raise ValueError("patch must preserve a regular fixture file")
-        return read_candidate(root)
+    stats = git(root, "apply", "--numstat", "-z", input_text=patch.diff)
+    paths = tuple(record.split("\t", 2)[-1] for record in stats.split("\0") if record)
+    operation = Operation(REPOSITORY, BRANCH, "write_file", paths)
+    policy.authorize(PROJECT, operation, root=root)
+    if paths != (finding.path,):
+        raise ValueError("unexpected patch paths")
+    # The demo updates regular files in place. Reject structural changes even
+    # when the path reported by numstat would otherwise be allowed.
+    if git(root, "apply", "--summary", input_text=patch.diff):
+        raise ValueError("patch must preserve a regular fixture file")
+    git(root, "apply", "--index", input_text=patch.diff)
+    policy.authorize(PROJECT, operation, root=root)
+    if not (root / finding.path).is_file():
+        raise ValueError("patch must preserve a regular fixture file")
+    return read_candidate(root)
 
 
 def run_discovery(store: EventStore, policy: PolicyConfig, evidence: Path) -> dict[str, JsonValue]:
@@ -157,6 +210,8 @@ def run_discovery(store: EventStore, policy: PolicyConfig, evidence: Path) -> di
     planner, implementer, reviewer = (GeminiSession.open(role) for role in ("planner", "implementer", "reviewer"))
     control = ExecutionControl(store, PROJECT, policy, checkout=ROOT)
     correlation_id = str(uuid4())
+    db_path = store.path.resolve()
+    pool = db_path.with_name(f".{db_path.name}.discovery-worktrees")
     completed: list[str] = []
     checkpoint_sequences: list[int] = []
     model_count = len(GEMINI_MODELS)
@@ -194,10 +249,11 @@ def run_discovery(store: EventStore, policy: PolicyConfig, evidence: Path) -> di
             }, session)
             return result.value
 
-        def verify(snapshot, sha, attempt):
-            remaining()
-            source, cases = snapshot
-            failures = failed_cases(source, cases)
+        def verify(snapshot, sha, attempt, *, root=None):
+            timeout = remaining()
+            _, cases = snapshot
+            failures = (failed_cases(*snapshot) if root is None
+                        else verify_worktree(root, snapshot, timeout))
             if finding == COVERAGE and len({arg for name, arg, _ in cases if name == "double"}) < 2:
                 failures.append("missing_double_coverage")
             return emit(EventType.VERIFICATION_COMPLETED, {
@@ -206,6 +262,7 @@ def run_discovery(store: EventStore, policy: PolicyConfig, evidence: Path) -> di
             })
 
         try:
+            recover_candidates(pool, emit)
             proposal = call(planner, "propose",
                             f"{GOAL}\nObserved at {base_sha}: {finding.evidence}. "
                             f"Produce criteria for {finding.path}. {finding.criterion}")
@@ -220,7 +277,7 @@ def run_discovery(store: EventStore, policy: PolicyConfig, evidence: Path) -> di
             verify(baseline, base_sha, 0)
             outcome = TaskState.BLOCKED
 
-            # Raw provider patches stay in disposable copies. Only canonical fixture
+            # Raw provider patches stay in disposable worktrees. Only canonical fixture
             # data goes into Git and the independent review handoff.
             feedback = None
             for attempt in range(1, retries + 2):
@@ -229,25 +286,26 @@ def run_discovery(store: EventStore, policy: PolicyConfig, evidence: Path) -> di
                     *criteria, f"The base is the full contents of {finding.path}. "
                     f"Use that repository-relative path as the only changed file.",
                 ))
-                try:
-                    candidate = apply_candidate(baseline, patch, finding)
-                except (ValueError, KeyError, SyntaxError):
-                    feedback = Review("changes_requested", "Patch did not produce a valid fixture. "
-                                      "Use a unified diff against the supplied file and preserve its schema.")
-                    emit(EventType.VERIFICATION_COMPLETED, {
-                        "base_sha": base_sha, "attempt": attempt, "passed": False,
-                        "reason": "invalid_patch",
-                    })
-                    continue
+                with candidate_worktree(pool, evidence, base_sha, emit) as root:
+                    try:
+                        candidate = apply_candidate(root, patch, finding, policy)
+                    except (ValueError, KeyError, SyntaxError):
+                        feedback = Review("changes_requested", "Patch did not produce a valid fixture. "
+                                          "Use a unified diff against the supplied file and preserve its schema.")
+                        emit(EventType.VERIFICATION_COMPLETED, {
+                            "base_sha": base_sha, "attempt": attempt, "passed": False,
+                            "reason": "invalid_patch",
+                        })
+                        continue
 
-                remaining()
-                write_fixture(evidence, *candidate)
-                git(evidence, "add", "--", *PATHS)
-                git(evidence, "commit", "--allow-empty", "-m", f"{finding.key} attempt {attempt}")
-                head_sha = git(evidence, "rev-parse", "HEAD")
-                # Keep rejected attempts reachable without advancing the accepted branch.
-                git(evidence, "branch", f"attempt/{finding.key}/{attempt}", head_sha)
-                verification = verify(candidate, head_sha, attempt)
+                    remaining()
+                    write_fixture(evidence, *candidate)
+                    git(evidence, "add", "--", *PATHS)
+                    git(evidence, "commit", "--allow-empty", "-m", f"{finding.key} attempt {attempt}")
+                    head_sha = git(evidence, "rev-parse", "HEAD")
+                    # Keep rejected attempts reachable without advancing the accepted branch.
+                    git(evidence, "branch", f"attempt/{finding.key}/{attempt}", head_sha)
+                    verification = verify(candidate, head_sha, attempt, root=root)
                 passed = verification.payload["passed"]
                 diff = git(evidence, "diff", "--no-ext-diff", base_sha, head_sha, "--", finding.path)
                 reviewed_patch = Patch(

@@ -44,6 +44,10 @@ class EventStore:
                 raise RuntimeError("the event store requires a file-backed WAL database")
             db.executescript(_SCHEMA.read_text(encoding="utf-8"))
 
+    @property
+    def path(self) -> Path:
+        return self._path
+
     def _connect(self) -> sqlite3.Connection:
         db = sqlite3.connect(self._path, timeout=10, isolation_level=None)
         db.row_factory = sqlite3.Row
