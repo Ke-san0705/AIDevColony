@@ -6,17 +6,19 @@ import os
 import subprocess
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import uuid4
 
 from backend.demo import BRANCH, REPOSITORY, ROOT, SOURCE_PATH, usage_payload
 from backend.event_store import EventStore
-from backend.events import EventDraft, EventType, JsonValue
+from backend.events import Event, EventDraft, EventType, JsonValue
 from backend.execution_control import ExecutionControl
-from backend.gemini_adapter import GEMINI_MODELS, GeminiAdapter, GeminiSession
+from backend.gemini_adapter import GEMINI_MODELS, GeminiAdapter, GeminiSession, review_input
 from backend.policy import Operation, PolicyConfig, PolicyDenied
 from backend.provider import Patch, ProviderTimeout, Review, TestReport
+from backend.roles import record_handoff
 from backend.state_machine import OrganizationState, TaskState
 
 PROJECT = "local-discovery"
@@ -152,10 +154,11 @@ def run_discovery(store: EventStore, policy: PolicyConfig, evidence: Path) -> di
     if not any(name == "double" for name, _, _ in baseline[1]):
         findings.append(COVERAGE)
 
-    planner, worker, reviewer = (GeminiSession.open(role) for role in ("planner", "implementer", "reviewer"))
+    planner, implementer, reviewer = (GeminiSession.open(role) for role in ("planner", "implementer", "reviewer"))
     control = ExecutionControl(store, PROJECT, policy, checkout=ROOT)
     correlation_id = str(uuid4())
     completed: list[str] = []
+    checkpoint_sequences: list[int] = []
     model_count = len(GEMINI_MODELS)
     retries = min(policy.max_rework_attempts,
                   max(0, (policy.max_provider_calls_per_tick // model_count - 3) // 2))
@@ -164,6 +167,7 @@ def run_discovery(store: EventStore, policy: PolicyConfig, evidence: Path) -> di
         # Each finding has its own finite tick and reservation, sharing the daily budget.
         reservation = control.reserve(str(uuid4()), operation, provider_calls=(3 + retries * 2) * model_count)
         run_id = reservation.reservation_id
+        worker = implementer
 
         def remaining() -> float:
             seconds = (reservation.deadline - datetime.now(UTC)).total_seconds()
@@ -171,7 +175,7 @@ def run_discovery(store: EventStore, policy: PolicyConfig, evidence: Path) -> di
                 raise ProviderTimeout("discovery tick deadline reached")
             return seconds
 
-        def emit(kind, payload, session=None):
+        def emit(kind, payload, session=None) -> Event:
             return store.append(EventDraft(
                 schema_version=1, event_id=str(uuid4()), timestamp=datetime.now(UTC),
                 type=kind, project_id=PROJECT, agent_id=session.agent_id if session else None,
@@ -179,13 +183,14 @@ def run_discovery(store: EventStore, policy: PolicyConfig, evidence: Path) -> di
                 mode="live", source="discovery", payload=payload,
             ))
 
-        def call(session, name, *args, **kwargs):
+        def call(session, name, *args, audit=None, **kwargs):
             result = getattr(GeminiAdapter(session), name)(
                 session.agent_id, *args, timeout_seconds=remaining(), **kwargs,
             )
             emit(EventType.TOOL_COMPLETED, {
                 "operation": name, "provider": "gemini", "model": result.model,
                 "session_ref": session.session_ref, "usage": usage_payload(result.usage),
+                **(audit or {}),
             }, session)
             return result.value
 
@@ -195,11 +200,10 @@ def run_discovery(store: EventStore, policy: PolicyConfig, evidence: Path) -> di
             failures = failed_cases(source, cases)
             if finding == COVERAGE and len({arg for name, arg, _ in cases if name == "double"}) < 2:
                 failures.append("missing_double_coverage")
-            emit(EventType.VERIFICATION_COMPLETED, {
+            return emit(EventType.VERIFICATION_COMPLETED, {
                 "base_sha": base_sha, "head_sha": sha, "attempt": attempt,
                 "passed": not failures, "exit_code": int(bool(failures)), "failures": failures,
             })
-            return not failures
 
         try:
             proposal = call(planner, "propose",
@@ -214,6 +218,7 @@ def run_discovery(store: EventStore, policy: PolicyConfig, evidence: Path) -> di
             }, planner)
             emit(EventType.TASK_STATE_CHANGED, {"to": TaskState.RUNNING, "base_sha": base_sha}, worker)
             verify(baseline, base_sha, 0)
+            outcome = TaskState.BLOCKED
 
             # Raw provider patches stay in disposable copies. Only canonical fixture
             # data goes into Git and the independent review handoff.
@@ -242,28 +247,63 @@ def run_discovery(store: EventStore, policy: PolicyConfig, evidence: Path) -> di
                 head_sha = git(evidence, "rev-parse", "HEAD")
                 # Keep rejected attempts reachable without advancing the accepted branch.
                 git(evidence, "branch", f"attempt/{finding.key}/{attempt}", head_sha)
-                passed = verify(candidate, head_sha, attempt)
+                verification = verify(candidate, head_sha, attempt)
+                passed = verification.payload["passed"]
                 diff = git(evidence, "diff", "--no-ext-diff", base_sha, head_sha, "--", finding.path)
-                review = call(reviewer, "review", finding.key, Patch(
+                reviewed_patch = Patch(
                     diff, (finding.path,), (TestReport(("fixture-cases",), int(not passed)),),
-                ), criteria=criteria)
-                emit(EventType.TASK_REVIEW_COMPLETED, {
+                )
+                review_fields = review_input(reviewed_patch, criteria)
+                review_evidence = {
+                    "input_fields": list(review_fields),
+                    "input_sha256": sha256(json.dumps(
+                        review_fields, ensure_ascii=False, sort_keys=True,
+                    ).encode("utf-8")).hexdigest(),
+                }
+                can_handoff = (
+                    attempt <= retries and worker == implementer and policy.max_discussion_rounds > 0
+                )
+                review = call(
+                    reviewer, "review", finding.key, reviewed_patch, criteria=criteria,
+                    allow_handoff=can_handoff, audit=review_evidence,
+                )
+                review_event = emit(EventType.TASK_REVIEW_COMPLETED, {
                     "verdict": review.verdict, "base_sha": base_sha, "head_sha": head_sha,
+                    "attempt": attempt, **review_evidence,
                 }, reviewer)
-                if passed and review.verdict == "approved":
+                accepted = passed and review.verdict == "approved"
+                if accepted:
+                    remaining()
                     git(evidence, "update-ref", "refs/heads/main", head_sha, base_sha)
-                    emit(EventType.TASK_STATE_CHANGED, {
-                        "to": TaskState.SUCCEEDED, "base_sha": base_sha, "head_sha": head_sha,
-                    }, worker)
+                emit(EventType.INTEGRATION_COMPLETED, {
+                    "decision": "approved" if accepted else "rejected",
+                    "base_sha": base_sha, "head_sha": head_sha, "attempt": attempt,
+                    "evidence_refs": [verification.event_id, review_event.event_id],
+                })
+                if accepted:
+                    outcome = TaskState.SUCCEEDED
                     completed.append(finding.key)
                     baseline, base_sha = candidate, head_sha
                     break
                 git(evidence, "reset", "--hard", base_sha)
+                if can_handoff and review.verdict == "changes_requested" and review.recommend_planner:
+                    record_handoff(
+                        store, (verification, review_event), previous=worker.agent_id,
+                        successor=planner.agent_id, nominator=reviewer.agent_id,
+                    )
+                    worker = planner.reassign("implementer")
                 feedback = review if passed else Review(
                     "changes_requested", "Trusted fixture verification failed. Satisfy the acceptance criteria.",
                 )
-            else:
-                emit(EventType.TASK_STATE_CHANGED, {"to": TaskState.BLOCKED, "base_sha": base_sha}, worker)
+
+            with store._atomic_write():
+                emit(EventType.TASK_STATE_CHANGED, {"to": outcome, "head_sha": base_sha}, worker)
+                emit(EventType.RUN_CHECKPOINTED, {
+                    "state": outcome, "head_sha": base_sha, "rework_limit": retries,
+                })
+                snapshot = store.checkpoint(PROJECT)
+                checkpoint_sequences.append(snapshot.sequence)
+            if outcome == TaskState.BLOCKED:
                 break
         except (ValueError, OSError, RuntimeError, subprocess.SubprocessError):
             emit(EventType.TASK_STATE_CHANGED, {"to": TaskState.FAILED, "base_sha": base_sha}, worker)
@@ -272,5 +312,17 @@ def run_discovery(store: EventStore, policy: PolicyConfig, evidence: Path) -> di
             control.release(run_id)
 
     git(evidence, "switch", "main")
-    return {"mode": "live", "correlation_id": correlation_id, "completed": completed,
-            "discovered": len(findings), "head_sha": base_sha}
+    summary = {
+        "mode": "live", "correlation_id": correlation_id, "goal": GOAL,
+        "completed": completed, "discovered": len(findings), "head_sha": base_sha,
+        "checkpoint_sequences": checkpoint_sequences,
+    }
+    events = [
+        event.model_dump(mode="json") for event in store.read(PROJECT)
+        if event.mode == "live" and event.correlation_id == correlation_id
+    ]
+    (evidence / "evidence.json").write_text(
+        json.dumps({"summary": summary, "events": events}, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    return summary
