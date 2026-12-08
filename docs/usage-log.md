@@ -7,3 +7,4 @@ Gemini API の使用量（usageMetadata）を記録する台帳。
 | 2026-12-08 14:50 JST | PR #7（Issue #1）Gemini 評価 | gemini-3.6-flash（指定は gemini-3.5-flash） | 7564 | 580 | 9986 | 思考トークン 1842。評価結果：100/100・mergeable・指摘なし |
 | 2026-12-08 15:05 JST | PR #8（Issue #2）Gemini 評価 | gemini-3.6-flash | 6061 | 934 | 9801 | 思考トークン 2806。評価結果：100/100・mergeable・指摘なし（2回実行。1回目の使用量は取得し損ねたため2回目の値を記録） |
 | 2026-12-08 15:2x JST | PR #9（Issue #3）Gemini 評価 | gemini-3.6-flash（指定は gemini-3.5-flash） | 6028 | 1123 | 10981 | 思考トークン 3830。評価結果：100/100・mergeable・指摘なし。gemini-3.6-flash は 60 秒タイムアウトが2回、gemini-3.5-flash-lite は 503 のため gemini-3.5-flash で評価 |
+| 2026-12-08 15:3x JST | PR #10（Issue #4）Gemini 評価 | gemini-3.6-flash | 9394 | 519 | 12124 | 思考トークン 2211。評価結果：100/100・mergeable・指摘なし |
