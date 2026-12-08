@@ -198,6 +198,7 @@ class GeminiAdapter:
         async with aiohttp.ClientSession(
             timeout=aiohttp.ClientTimeout(total=None),
             cookie_jar=aiohttp.DummyCookieJar(),
+            trust_env=True,
         ) as session:
             for attempt, model in enumerate(GEMINI_MODELS, start=1):
                 remaining = deadline - monotonic()

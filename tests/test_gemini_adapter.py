@@ -40,10 +40,18 @@ def http(monkeypatch):
     requests = []
     release = Event()
     monkeypatch.setenv("GEMINI_API_KEY", FAKE_KEY)
+    for name in ("http_proxy", "https_proxy", "all_proxy", "no_proxy"):
+        monkeypatch.delenv(name, raising=False)
+        monkeypatch.delenv(name.upper(), raising=False)
+    monkeypatch.setenv("NETRC", "/dev/null")
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *_args):
             pass
+
+        def do_CONNECT(self):
+            requests.append((self.path, self.headers.get("x-goog-api-key"), None))
+            self.send_error(502)
 
         def do_POST(self):
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
@@ -77,6 +85,35 @@ def http(monkeypatch):
 
 def paths(*models):
     return [f"/v1beta/models/{model}:generateContent" for model in models]
+
+
+def test_http_proxy_and_no_proxy(http, monkeypatch):
+    replies, requests = http
+    proxy_url = gemini_adapter._API_ROOT.removesuffix("/v1beta")
+    monkeypatch.setenv("HTTP_PROXY", proxy_url)
+    monkeypatch.setattr(gemini_adapter, "_API_ROOT", "http://gemini.invalid/v1beta")
+    replies.put((200, response(), None))
+
+    assert GeminiAdapter().generate(RAW_PROMPT, timeout_seconds=2).value == "generated text"
+    assert requests[0][0] == f"http://gemini.invalid{paths(GEMINI_MODELS[0])[0]}"
+
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    monkeypatch.setattr(gemini_adapter, "_API_ROOT", f"{proxy_url}/v1beta")
+    replies.put((200, response(), None))
+
+    assert GeminiAdapter().generate(RAW_PROMPT, timeout_seconds=2).value == "generated text"
+    assert requests[1][0] == paths(GEMINI_MODELS[0])[0]
+
+
+def test_https_proxy_uses_connect_without_api_key(http, monkeypatch):
+    _, requests = http
+    monkeypatch.setenv("HTTPS_PROXY", gemini_adapter._API_ROOT.removesuffix("/v1beta"))
+    monkeypatch.setattr(gemini_adapter, "_API_ROOT", "https://gemini.invalid/v1beta")
+
+    with pytest.raises(GeminiError, match="request or response was invalid"):
+        GeminiAdapter().generate(RAW_PROMPT, timeout_seconds=2)
+
+    assert requests == [("gemini.invalid:443", None, None)]
 
 
 def test_generate_falls_back_in_order_and_records_safe_usage(http, tmp_path, caplog, capsys):

@@ -41,3 +41,33 @@
 Gemini が利用できるローカル環境で [README の live-discover 手順](../../README.md#目標からの課題発見p2-05) を実行する。実行時の ADC コミット SHA（`git rev-parse HEAD`）、UTC 実行日時、CLI 終了コードとサマリーを控え、`--evidence` に生成される `evidence.json` と fixture Git 履歴、SQLite DB を保管する。DB を移す場合は SQLite のバックアップを取る。実 API 呼び出しに成功した実行の成果物を採用する。
 
 サマリーの `correlation_id` で提案から各 tick の終了までを追跡し、`integration.completed` の証拠 ID から同じ候補の検証・レビューをたどる。`checkpoint_sequences` の最後の値を SQLite の `local-discovery` チェックポイントと照合し、`live_tick.head_sha` を fixture Git の `main` と照合する。判定時は該当する証拠の参照をこの表に追記する。
+
+## P3-01 の判定根拠（Issue #25）
+
+2026-12-09（JST）、Codex Cloud で `aiohttp.ClientSession(trust_env=True)` を検証。
+ローカル HTTP サーバーで `HTTP_PROXY` 経由の POST、`NO_PROXY` 一致時の直接接続、
+`HTTPS_PROXY` 経由の CONNECT を確認した。CONNECT 自体に API キーヘッダーが
+含まれないことも確認した。Python 3.12 の全テストは **359 件成功**。
+監視側 VM では宛先が HTTPS のため、`HTTPS_PROXY` に HTTP CONNECT プロキシ
+（`http://` 形式）を指定する。宛先を `NO_PROXY` に含めるとプロキシを迂回する。
+
+Codex Cloud ではキーを注入せずに `live-discover` の起動を確認した。初回
+`propose` は `GEMINI_API_KEY` が未設定のため HTTP リクエスト前に停止し、
+CLI は `GeminiError` を返して終了コード 1 となった。SQLite には予算更新と
+タスク状態変更、fixture Git には基準コミットまでが残り、`evidence.json` は
+生成されなかった。監視側 VM での初回 `propose` と実 API の証拠パックは、
+Muse がキーを環境変数で注入して実行する段階で確認する。
+
+| ID | 状態 | 今回の判定根拠 |
+|---|---|---|
+| AC-01 | NOT_RUN | 実 API 応答に基づくセッション分離と独立レビューのイベントが未取得。 |
+| AC-02 | NOT_RUN | 2 件の課題の完了イベントと対応する fixture Git の統合コミットが未取得。 |
+| AC-03 | NOT_RUN | 実レビューに基づく推薦、決定、担当変更および後任の実装イベントが未取得。 |
+| AC-04 | NOT_RUN | 実行中の不合格と修正後の再評価を照合する検証イベントおよび候補 SHA が未取得。 |
+
+Muse 側では新規 DB と新規証拠ディレクトリを指定して
+[既存の採取手順](#証拠パックの採取)を実行する。初回 `propose` の成功は
+SQLite の `tool.completed`（`operation = propose`）で確認する。
+`evidence.json`、fixture Git 履歴、SQLite を同一実行分として保管し、
+上記の AC ごとに証拠を照合する。接続できない場合は、得られた終了コードと
+失敗段階を記録し、該当 AC は `NOT_RUN` のまま P3-02 以降へ進む。
