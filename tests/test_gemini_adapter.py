@@ -314,3 +314,68 @@ def test_live_sessions_isolate_review_and_record_successful_models(http, tmp_pat
     audit = "".join(event.model_dump_json() for event in store.read(PROJECT))
     assert all(value not in audit for value in (GOAL, diff, thought, FAKE_KEY, "Criteria met"))
     assert thought not in json.dumps(reviewer)
+
+
+@pytest.mark.parametrize("verdict,recommend,daily_budget,expected_change", [
+    ("changes_requested", True, 100, True),
+    ("changes_requested", False, 100, False),
+    ("approved", True, 100, False),
+    ("changes_requested", True, 9, False),
+])
+def test_live_role_handoff_requires_negative_review_and_recommendation(
+    http, tmp_path, verdict, recommend, daily_budget, expected_change,
+):
+    replies, requests = http
+    proposal = {"task_id": "fix-age", "dedupe_key": "age", "criteria": ["Age 18 is eligible"]}
+    patch = {"diff": "candidate diff", "changed_files": ["eligibility.py"]}
+    revision = {"diff": "revised diff", "changed_files": ["eligibility.py"]}
+    for value in (proposal, patch, {
+        "verdict": verdict, "summary": "review finding", "recommend_planner": recommend,
+    }):
+        replies.put((200, response(json.dumps(value)), None))
+    if expected_change:
+        for value in (revision, {"verdict": "approved", "summary": "Fixed"}):
+            replies.put((200, response(json.dumps(value)), None))
+
+    config = load_policy().model_dump()
+    config.update(mode="live", project_allowlist=(PROJECT,), max_daily_provider_calls=daily_budget)
+    store = EventStore(tmp_path / "live.db", lambda state, event: state)
+    summary = run_live_sessions(store, PolicyConfig.model_validate(config))
+    events = store.read(PROJECT)
+    changes = [event for event in events if event.type == EventType.AGENT_ROLE_CHANGED]
+    assert len(changes) == int(expected_change)
+    if not expected_change:
+        assert summary["verdict"] == verdict
+        assert len(requests) == 3
+        return
+
+    proposal_event = next(event for event in events if event.type == EventType.TASK_PROPOSED)
+    initial_review, final_review = [
+        event for event in events if event.type == EventType.TASK_REVIEW_COMPLETED
+    ]
+    discussion, nomination, decision, change = [
+        event for event in events if event.source == "role_assignment"
+    ]
+    planner, original, _, revised, _ = [
+        event for event in events if event.type == EventType.TOOL_COMPLETED
+    ]
+    assert (proposal_event.sequence < initial_review.sequence < discussion.sequence
+            < nomination.sequence < decision.sequence < change.sequence < revised.sequence
+            < final_review.sequence)
+    assert all(event.task_id == proposal_event.task_id and event.run_id == summary["run_id"]
+               for event in [discussion, nomination, decision, change, revised])
+    assert nomination.agent_id == initial_review.agent_id == final_review.agent_id == "live-reviewer"
+    assert nomination.payload["intent"] == "PROPOSE_ROLE"
+    assert change.payload["evidence_refs"] == [initial_review.event_id]
+    assert change.payload["from_agent_id"] == original.agent_id == "live-implementer"
+    assert change.payload["to_agent_id"] == revised.agent_id == planner.agent_id == "live-planner"
+    assert revised.payload["session_ref"] == planner.payload["session_ref"]
+    assert revised.payload["session_ref"] != original.payload["session_ref"]
+    assert summary["verdict"] == "approved"
+    review_input = json.loads(requests[-1][2]["contents"][0]["parts"][0]["text"].splitlines()[-1])
+    assert review_input == {
+        "candidate": {**revision, "test_results": []}, "criteria": proposal["criteria"],
+    }
+    audit = "".join(event.model_dump_json() for event in events)
+    assert "review finding" not in audit
+    assert "revised diff" not in audit

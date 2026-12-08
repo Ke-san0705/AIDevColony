@@ -8,7 +8,7 @@ from uuid import uuid4
 
 from backend.coordinator import Coordinator, Lease
 from backend.demo import (
-    IMPLEMENTER, REVIEWER, candidate_digest, is_seeded_task, read_fixture, record, usage_payload, verify,
+    IMPLEMENTER, PLANNER, REVIEWER, candidate_digest, is_seeded_task, read_fixture, record, usage_payload, verify,
 )
 from backend.demo_types import DemoCandidate
 from backend.event_store import EventStore, State
@@ -17,6 +17,7 @@ from backend.execution_control import BudgetExceeded, ExecutionControl
 from backend.mock_adapter import DEMO_MODE, MockAdapter
 from backend.policy import Operation, PolicyConfig, PolicyDenied
 from backend.provider import Review
+from backend.roles import record_handoff
 from backend.state_machine import OrganizationState, TaskState
 
 
@@ -64,6 +65,7 @@ def _run_mock_task(
     store: EventStore, coordinator: Coordinator, project_id: str, lease: Lease,
     base: str, *, deadline: float, lease_deadline: datetime, rework_limit: int,
     key: str, tick_id: str, run_id: str, phases: list[LoopState],
+    allow_handoff: bool,
 ) -> LoopState:
     adapter = MockAdapter()
     task_id = lease.task_id
@@ -105,8 +107,10 @@ def _run_mock_task(
         advance(TaskState.VERIFYING)
         phases.append(LoopState.VERIFY)
         verified = verify(task_id, candidate)
-        record(store, project_id, EventType.VERIFICATION_COMPLETED,
-               {**evidence, "passed": verified}, **context)
+        verification = record(store, project_id, EventType.VERIFICATION_COMPLETED,
+                              {**evidence, "passed": verified}, **context)
+        results = (verification,)
+        nominator = PLANNER
 
         if verified:
             advance(TaskState.REVIEWING)
@@ -118,8 +122,12 @@ def _run_mock_task(
             record(store, project_id, EventType.TOOL_COMPLETED,
                    {"operation": "review", **evidence, "usage": usage_payload(review.usage)},
                    **review_context)
-            record(store, project_id, EventType.TASK_REVIEW_COMPLETED,
-                   {**evidence, "verdict": feedback.verdict, "summary": feedback.summary}, **review_context)
+            review_event = record(
+                store, project_id, EventType.TASK_REVIEW_COMPLETED,
+                {**evidence, "verdict": feedback.verdict, "summary": feedback.summary}, **review_context,
+            )
+            results += (review_event,)
+            nominator = REVIEWER
             if feedback.verdict == "approved":
                 advance(TaskState.INTEGRATING)
                 phases.append(LoopState.INTEGRATE)
@@ -140,8 +148,14 @@ def _run_mock_task(
 
         advance(TaskState.RETRY_WAIT)
         coordinator.transition_task(task_id, TaskState.READY, idempotency_key=f"{attempt_key}:ready")
+        successor = lease.agent_id
+        if allow_handoff and successor == IMPLEMENTER:
+            successor = PLANNER
+            record_handoff(
+                store, results, previous=lease.agent_id, successor=successor, nominator=nominator,
+            )
         next_lease = coordinator.claim_next(
-            lease.agent_id, ttl=timedelta(seconds=timeout()), idempotency_key=f"{attempt_key}:claim",
+            successor, ttl=timedelta(seconds=timeout()), idempotency_key=f"{attempt_key}:claim",
         )
         assert next_lease is not None and next_lease.task_id == task_id
         lease = next_lease
@@ -200,7 +214,13 @@ def tick(store: EventStore, project_id: str, agent_id: str, policy: PolicyConfig
                 raise PolicyDenied("the P1 tick requires a registered mock agent")
 
             demo_task = is_seeded_task(db, project_id, candidate["task_id"])
+            allow_handoff = False
             if demo_task:
+                planner = db.execute(
+                    "SELECT provider FROM agents WHERE project_id = ? AND agent_id = ?",
+                    (project_id, PLANNER),
+                ).fetchone()
+                allow_handoff = planner is not None and planner["provider"] == "mock"
                 reviewer = db.execute(
                     """SELECT provider FROM agents WHERE project_id = ? AND agent_id = ?""",
                     (project_id, REVIEWER),
@@ -233,7 +253,7 @@ def tick(store: EventStore, project_id: str, agent_id: str, policy: PolicyConfig
                     store, coordinator, project_id, lease, base,
                     deadline=deadline, lease_deadline=reservation.deadline,
                     rework_limit=policy.max_rework_attempts, key=key, tick_id=tick_id,
-                    run_id=reservation.reservation_id, phases=phases,
+                    run_id=reservation.reservation_id, phases=phases, allow_handoff=allow_handoff,
                 )
             else:
                 # Preserve the P1-05 state-only path for existing unseeded tasks.
