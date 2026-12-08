@@ -21,7 +21,7 @@ python -m pip install -r tests/requirements.txt
 python -m pytest
 ```
 
-初期ポリシーは [backend/policy.toml](backend/policy.toml) にあり、`backend.policy.load_policy()` でバージョンごと読み込める。初期値はデモモード。P1-01 の検証に環境変数は不要で、実行核の起動手順は後続タスクで追記する。
+初期ポリシーは [backend/policy.toml](backend/policy.toml) にあり、`backend.policy.load_policy()` でバージョンごと読み込める。初期値はデモモード。テストとローカルデモに環境変数は不要。
 
 ## 実行許可・予算・停止
 
@@ -31,17 +31,18 @@ python -m pytest
 
 運用操作は信頼側の `Coordinator.transition_organization()` で一時停止を `PAUSING → PAUSED`、緊急停止を `STOPPING → STOPPED` と進める。中間状態に入った時点で新規の取得・起動・予約を拒否する。再起動後も状態は SQLite に保持され、明示的に `RUNNING` へ遷移したときに受付を再開する。実行プロセスの終了と回収は、プロセスを所有する実行側が担う。
 
-## ローカル tick（P1-05）
+## ローカルデモ
 
 ```sh
-python -m backend tick --db ./demo.db --project local-demo --agent worker
+python -m backend seed-demo --db ./demo.db --scenario bug
+python -m backend tick --db ./demo.db --project local-demo --agent demo-implementer
 ```
 
-対象の SQLite DB にプロジェクトと `provider=mock` のエージェントを事前登録する。既定ポリシーを使う場合はリポジトリを `local/demo`、既定ブランチを `main` とし、タスクを処理できるよう組織を `RUNNING` にする。独自の信頼済みポリシーは `--policy` で指定できる。
+`seed-demo` は SQLite に企画・実装・レビュー担当の mock 個体を登録し、選択した課題を投入する。同じ DB に同じシナリオを再投入しても課題を重複登録しない。`coverage` はテスト例を追加して初回レビューで合格する。`bug` は既知の境界値不具合を修正し、レビューの指摘後に境界値のテスト例を追加する。`max_rework_attempts = 0` のポリシーで `bug` を実行すると初回不合格で `BLOCKED` になる。ポリシーファイルは両コマンドの `--policy` で指定できる。
 
-1 回の tick が JSON サマリーを出力する。チェックポイントの保存に成功すると終了コード 0（候補なしの `WAITING` を含む）、設定や DB などにエラーがあれば 1、引数の誤りは 2。ライブラリからは `backend.tick.tick()` を呼べる。CLI は `backend.tick.reduce_tick` を使って直近の tick サマリーを投影する。DB ごとに同じイベント reducer を使う。
+デモの実装候補はメモリ上で検証し、レビューと統合判定のイベントには同じ候補のダイジェストを記録する。統合判定は SQLite 上のシミュレーションで、外部 AI、Git、CI は呼び出さない。予算は提案時に 1 回分、tick では課題ごとに初回と許可された再作業の実装・レビュー回数分を先に予約する。サマリーとイベントには `mode: demo` が入る。
 
-処理は SQLite 内のデモ用状態遷移で、外部の AI 呼び出しやリポジトリ操作は発生しない。模擬実行 1 件につき provider 呼び出し枠を 1 件計上する。タスク更新、予算予約、チェックポイントは同時にコミットされる。途中でプロセスが終了した場合は次回の tick で再調停する。
+`tick` はチェックポイントを保存して JSON サマリーを出力する。保存時は終了コード 0（`WAITING` を含む）、実行エラーは 1、引数の誤りは 2。ライブラリからは `backend.tick.tick()` を呼べる。DB ごとに同じ reducer を使用する。既存の事前登録済みタスクは引き続き P1-05 の状態遷移のみで処理する。タスク更新、予算予約、チェックポイントは同時にコミットされるため、中断した場合は次回の tick で再調停する。
 
 ## 開発方式
 

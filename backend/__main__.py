@@ -6,7 +6,9 @@ import sqlite3
 from dataclasses import asdict
 from pathlib import Path
 
+from backend.demo import seed_demo
 from backend.event_store import EventStore
+from backend.mock_adapter import DEMO_MODE, DEMO_TASKS
 from backend.policy import DEFAULT_POLICY_PATH, load_policy
 from backend.tick import reduce_tick, tick
 
@@ -19,18 +21,26 @@ def main() -> int:
     run.add_argument("--project", required=True)
     run.add_argument("--agent", required=True)
     run.add_argument("--policy", type=Path, default=DEFAULT_POLICY_PATH)
+    seed = commands.add_parser("seed-demo", help="register mock agents and submit a demo task")
+    seed.add_argument("--db", type=Path, required=True)
+    seed.add_argument("--scenario", choices=DEMO_TASKS, default="coverage")
+    seed.add_argument("--policy", type=Path, default=DEFAULT_POLICY_PATH)
     args = parser.parse_args()
 
     try:
-        if not args.db.is_file():
+        if args.command == "tick" and not args.db.is_file():
             raise FileNotFoundError
         policy = load_policy(args.policy)
-        summary = tick(EventStore(args.db, reduce_tick), args.project, args.agent, policy)
+        store = EventStore(args.db, reduce_tick)
+        if args.command == "seed-demo":
+            result = {"mode": DEMO_MODE, "task_id": seed_demo(store, policy, args.scenario)}
+        else:
+            result = asdict(tick(store, args.project, args.agent, policy))
     except (KeyError, ValueError, OSError, sqlite3.Error, RuntimeError) as error:
-        print(json.dumps({"error": type(error).__name__}))
+        print(json.dumps({"mode": DEMO_MODE, "error": type(error).__name__}))
         return 1
 
-    print(json.dumps(asdict(summary)))
+    print(json.dumps(result))
     return 0
 
 

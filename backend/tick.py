@@ -1,16 +1,21 @@
 """Run one finite, SQLite-only demo tick."""
 
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from time import monotonic
 from uuid import uuid4
 
-from backend.coordinator import Coordinator
+from backend.coordinator import Coordinator, Lease
+from backend.demo import (
+    IMPLEMENTER, REVIEWER, candidate_digest, is_seeded_task, read_fixture, record, usage_payload, verify,
+)
 from backend.event_store import EventStore, State
 from backend.events import Event, EventDraft, EventType
 from backend.execution_control import BudgetExceeded, ExecutionControl
+from backend.mock_adapter import DEMO_MODE, MockAdapter
 from backend.policy import Operation, PolicyConfig, PolicyDenied
+from backend.provider import Candidate, ProviderAdapter, Review
 from backend.state_machine import OrganizationState, TaskState
 
 
@@ -21,6 +26,7 @@ class LoopState(StrEnum):
     IMPLEMENT = "IMPLEMENT"
     VERIFY = "VERIFY"
     REVIEW = "REVIEW"
+    REWORK = "REWORK"
     INTEGRATE = "INTEGRATE"
     REFLECT = "REFLECT"
     WAITING = "WAITING"
@@ -43,6 +49,7 @@ class TickSummary:
     processed: int
     recovered: int
     checkpoint_sequence: int
+    mode: str = DEMO_MODE
 
 
 def reduce_tick(state: State, event: Event) -> State:
@@ -52,13 +59,102 @@ def reduce_tick(state: State, event: Event) -> State:
     return state
 
 
+def _run_mock_task(
+    store: EventStore, coordinator: Coordinator, project_id: str, lease: Lease,
+    base: str, *, deadline: float, lease_deadline: datetime, rework_limit: int,
+    key: str, tick_id: str, run_id: str, phases: list[LoopState],
+) -> LoopState:
+    adapter: ProviderAdapter = MockAdapter()
+    task_id = lease.task_id
+    base_digest = candidate_digest(Candidate(base, ()))
+    feedback: Review | None = None
+
+    def timeout() -> float:
+        remaining = min(deadline - monotonic(), (lease_deadline - datetime.now(UTC)).total_seconds())
+        if remaining <= 0:
+            raise BudgetExceeded("tick deadline reached while processing a demo task")
+        return remaining
+
+    for attempt in range(rework_limit + 1):
+        attempt_key = f"{key}:{attempt}"
+
+        def advance(target: TaskState) -> None:
+            timeout()
+            coordinator.transition_task(
+                task_id, target, agent_id=lease.agent_id, fencing_token=lease.fencing_token,
+                idempotency_key=f"{attempt_key}:{target}",
+            )
+
+        context = {"task_id": task_id, "run_id": run_id, "correlation_id": tick_id}
+        implement_context = {**context, "source": "mock_adapter", "agent_id": lease.agent_id}
+        review_context = {**context, "source": "mock_adapter", "agent_id": REVIEWER}
+
+        advance(TaskState.RUNNING)
+        phases.append(LoopState.IMPLEMENT)
+        record(store, project_id, EventType.TOOL_STARTED,
+               {"operation": "implement", "attempt": attempt + 1}, **implement_context)
+        implementation = adapter.implement(lease.agent_id, task_id, base, feedback, timeout_seconds=timeout())
+        candidate = implementation.value
+        head_digest = candidate_digest(candidate)
+        evidence = {"base_digest": base_digest, "head_digest": head_digest, "attempt": attempt + 1}
+        record(store, project_id, EventType.TOOL_COMPLETED,
+               {**evidence, "operation": "implement", "usage": usage_payload(implementation.usage)},
+               **implement_context)
+
+        advance(TaskState.VERIFYING)
+        phases.append(LoopState.VERIFY)
+        verified = verify(task_id, candidate)
+        record(store, project_id, EventType.VERIFICATION_COMPLETED,
+               {**evidence, "passed": verified}, **context)
+
+        if verified:
+            advance(TaskState.REVIEWING)
+            phases.append(LoopState.REVIEW)
+            record(store, project_id, EventType.TOOL_STARTED,
+                   {"operation": "review", **evidence}, **review_context)
+            review = adapter.review(REVIEWER, task_id, candidate, timeout_seconds=timeout())
+            feedback = review.value
+            record(store, project_id, EventType.TOOL_COMPLETED,
+                   {"operation": "review", **evidence, "usage": usage_payload(review.usage)},
+                   **review_context)
+            record(store, project_id, EventType.TASK_REVIEW_COMPLETED,
+                   {**evidence, "verdict": feedback.verdict, "summary": feedback.summary}, **review_context)
+            if feedback.verdict == "approved":
+                advance(TaskState.INTEGRATING)
+                phases.append(LoopState.INTEGRATE)
+                record(store, project_id, EventType.INTEGRATION_COMPLETED,
+                       {**evidence, "decision": "approved", "simulation": True}, **context)
+                advance(TaskState.SUCCEEDED)
+                phases.append(LoopState.REFLECT)
+                return LoopState.REFLECT
+        else:
+            feedback = Review("changes_requested", "Fixture verification failed")
+
+        phases.append(LoopState.REWORK)
+        if attempt == rework_limit:
+            advance(TaskState.BLOCKED)
+            record(store, project_id, EventType.DECISION_MADE,
+                   {**evidence, "decision": "blocked", "reason": "rework_limit"}, **context)
+            return LoopState.REWORK
+
+        advance(TaskState.RETRY_WAIT)
+        coordinator.transition_task(task_id, TaskState.READY, idempotency_key=f"{attempt_key}:ready")
+        next_lease = coordinator.claim_next(
+            lease.agent_id, ttl=timedelta(seconds=timeout()), idempotency_key=f"{attempt_key}:claim",
+        )
+        assert next_lease is not None and next_lease.task_id == task_id
+        lease = next_lease
+
+    raise AssertionError("mock task exhausted without a decision")
+
+
 def tick(store: EventStore, project_id: str, agent_id: str, policy: PolicyConfig) -> TickSummary:
     """Advance admitted demo tasks without external effects.
 
     The SQLite transaction is the recovery boundary. A killed process leaves
     neither a partial mock task nor an orphaned budget reservation.
     """
-    if policy.mode != "demo":
+    if policy.mode != DEMO_MODE:
         raise PolicyDenied("the P1 tick requires demo mode")
 
     tick_id = str(uuid4())
@@ -102,9 +198,19 @@ def tick(store: EventStore, project_id: str, agent_id: str, policy: PolicyConfig
             if agent is None or agent["provider"] != "mock":
                 raise PolicyDenied("the P1 tick requires a registered mock agent")
 
-            # Charge the simulated operation through the same admission gate.
+            demo_task = is_seeded_task(db, project_id, candidate["task_id"])
+            if demo_task:
+                reviewer = db.execute(
+                    """SELECT provider FROM agents WHERE project_id = ? AND agent_id = ?""",
+                    (project_id, REVIEWER),
+                ).fetchone()
+                if agent_id != IMPLEMENTER or reviewer is None or reviewer["provider"] != "mock":
+                    raise PolicyDenied("a seeded demo task requires separate mock implementer and reviewer")
+
+            # Reserve the worst case before entering the atomic rework loop.
+            provider_calls = 2 * (1 + policy.max_rework_attempts) if demo_task else 1
             try:
-                reservation = control.reserve(tick_id, operation, provider_calls=1)
+                reservation = control.reserve(tick_id, operation, provider_calls=provider_calls)
             except BudgetExceeded:
                 reason = "budget_limit"
                 break
@@ -120,17 +226,27 @@ def tick(store: EventStore, project_id: str, agent_id: str, policy: PolicyConfig
                 raise BudgetExceeded("tick deadline reached before claim")
             lease = coordinator.claim_next(agent_id, ttl=ttl, idempotency_key=f"{key}:claim")
             assert lease is not None and lease.task_id == candidate["task_id"]
-            for phase, target in _DEMO_STEPS:
-                if monotonic() >= deadline:
-                    raise BudgetExceeded("tick deadline reached while processing a demo task")
-                coordinator.transition_task(
-                    lease.task_id, target, agent_id=lease.agent_id,
-                    fencing_token=lease.fencing_token, idempotency_key=f"{key}:{phase}",
+            if demo_task:
+                base = read_fixture(policy, project_id, operation)
+                state = _run_mock_task(
+                    store, coordinator, project_id, lease, base,
+                    deadline=deadline, lease_deadline=reservation.deadline,
+                    rework_limit=policy.max_rework_attempts, key=key, tick_id=tick_id,
+                    run_id=reservation.reservation_id, phases=phases,
                 )
-                phases.append(phase)
+            else:
+                # Preserve the P1-05 state-only path for existing unseeded tasks.
+                for phase, target in _DEMO_STEPS:
+                    if monotonic() >= deadline:
+                        raise BudgetExceeded("tick deadline reached while processing a demo task")
+                    coordinator.transition_task(
+                        lease.task_id, target, agent_id=lease.agent_id,
+                        fencing_token=lease.fencing_token, idempotency_key=f"{key}:{phase}",
+                    )
+                    phases.append(phase)
+                state = LoopState.REFLECT
             control.release(reservation.reservation_id)
             processed += 1
-            state = LoopState.REFLECT
 
         event = store.append(EventDraft(
             schema_version=1, event_id=str(uuid4()), timestamp=datetime.now(UTC),
@@ -138,7 +254,7 @@ def tick(store: EventStore, project_id: str, agent_id: str, policy: PolicyConfig
             source="tick", mode=policy.mode,
             payload={
                 "state": state, "reason": reason, "processed": processed, "recovered": recovered,
-                "simulation": True, "phases": list(dict.fromkeys(phases)),
+                "simulation": True, "phases": phases,
             },
         ))
         snapshot = store.checkpoint(project_id)
