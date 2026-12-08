@@ -27,6 +27,8 @@ from backend.roles import record_handoff
 from backend.state_machine import OrganizationState, TaskState
 
 PROJECT = "local-discovery"
+# This ref exists in the freshly initialized local evidence repository.
+INTEGRATION_REF = "refs/heads/main"
 GOAL = "Improve correctness and test coverage of the local eligibility module."
 CASES_PATH = "fixtures/demo-repo/cases.json"
 PATHS = (SOURCE_PATH, CASES_PATH)
@@ -287,7 +289,9 @@ def run_discovery(store: EventStore, policy: PolicyConfig, evidence: Path) -> di
             }, session)
             return result.value
 
-        def verify(root: Path, attempt: int) -> tuple[Event, TestReport]:
+        def verify(
+            root: Path, attempt: int, *, stage: str = "candidate",
+        ) -> tuple[Event, TestReport]:
             tested_sha = git(root, "rev-parse", "HEAD")
             if git(root, "status", "--porcelain"):
                 raise ValueError("verification requires a clean fixture checkout")
@@ -300,7 +304,7 @@ def run_discovery(store: EventStore, policy: PolicyConfig, evidence: Path) -> di
                 failures = ["test_checkout_changed"]
             event = emit(EventType.VERIFICATION_COMPLETED, {
                 "base_sha": base_sha, "head_sha": tested_sha, "test_sha": tested_sha,
-                "attempt": attempt, "passed": report.exit_code == 0,
+                "attempt": attempt, "stage": stage, "passed": report.exit_code == 0,
                 "exit_code": report.exit_code, "failures": failures,
                 "test_report": {"command": list(report.command), "exit_code": report.exit_code},
             })
@@ -327,7 +331,7 @@ def run_discovery(store: EventStore, policy: PolicyConfig, evidence: Path) -> di
             }, planner)
             emit(EventType.TASK_STATE_CHANGED, {"to": TaskState.RUNNING, "base_sha": base_sha}, worker)
             with candidate_worktree(pool, evidence, base_sha, emit) as root:
-                verify(root, 0)
+                verify(root, 0, stage="baseline")
             outcome = TaskState.BLOCKED
 
             # Raw provider patches stay in disposable worktrees. Only canonical fixture
@@ -391,20 +395,46 @@ def run_discovery(store: EventStore, policy: PolicyConfig, evidence: Path) -> di
                     base_sha=base_sha, head_sha=head_sha, attempt=attempt,
                     implementer_session=worker.session_ref, reviewer_session=reviewer.session_ref,
                 )
-                if accepted:
-                    remaining()
-                    git(evidence, "update-ref", "refs/heads/main", head_sha, base_sha)
-                emit(EventType.INTEGRATION_COMPLETED, {
-                    "decision": "approved" if accepted else "rejected",
+                decision = {
+                    "decision": "rejected",
                     "base_sha": base_sha, "head_sha": head_sha, "attempt": attempt,
                     "evidence_refs": [verification.event_id, review_event.event_id],
-                })
+                }
+                feedback = review if passed else Review(
+                    "changes_requested", "Trusted fixture verification failed. Satisfy the acceptance criteria.",
+                )
                 if accepted:
-                    git(evidence, "reset", "--hard", head_sha)
+                    remaining()
+                    git(evidence, "merge-base", "--is-ancestor", base_sha, head_sha)
+                    # Compare-and-swap in both directions so a stale base or a
+                    # concurrently advanced ref cannot be overwritten.
+                    git(evidence, "update-ref", INTEGRATION_REF, head_sha, base_sha)
+                    integrated = False
+                    try:
+                        git(evidence, "reset", "--hard", head_sha)
+                        postcheck, _ = verify(evidence, attempt, stage="post_integration")
+                        accepted = postcheck.payload["passed"] is True and postcheck.payload["test_sha"] == head_sha
+                        decision["post_integration_verification_id"] = postcheck.event_id
+                        if accepted:
+                            decision["decision"] = "approved"
+                            emit(EventType.INTEGRATION_COMPLETED, decision)
+                            integrated = True
+                    finally:
+                        if not integrated:
+                            git(evidence, "update-ref", INTEGRATION_REF, base_sha, head_sha)
+                            git(evidence, "reset", "--hard", base_sha)
+                    if not accepted:
+                        decision["rollback_sha"] = base_sha
+                        feedback = Review(
+                            "changes_requested", "Post-integration verification failed. "
+                            "The demo branch was restored to the base. Satisfy the acceptance criteria.",
+                        )
+                if accepted:
                     outcome = TaskState.SUCCEEDED
                     completed.append(finding.key)
                     base_sha = head_sha
                     break
+                emit(EventType.INTEGRATION_COMPLETED, decision)
                 if can_handoff and review.verdict == "changes_requested" and review.recommend_planner:
                     record_handoff(
                         store, (verification, review_event), previous=worker.agent_id,
@@ -412,9 +442,6 @@ def run_discovery(store: EventStore, policy: PolicyConfig, evidence: Path) -> di
                     )
                     worker = planner.reassign("implementer")
                 rework(attempt)
-                feedback = review if passed else Review(
-                    "changes_requested", "Trusted fixture verification failed. Satisfy the acceptance criteria.",
-                )
 
             with store._atomic_write():
                 emit(EventType.TASK_STATE_CHANGED, {"to": outcome, "head_sha": base_sha}, worker)

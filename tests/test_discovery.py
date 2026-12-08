@@ -85,8 +85,12 @@ def test_goal_discovers_repairs_and_keeps_git_evidence(tmp_path, live_policy, mo
 
     monkeypatch.setattr(discovery, "verify_worktree", observe_test)
     result = discovery.run_discovery(store, live_policy, evidence)
-    assert len(worktrees) == 5
-    assert all(not root.exists() for root, _ in worktrees)
+    candidate_worktrees = [(root, sha) for root, sha in worktrees if root != evidence]
+    assert len(candidate_worktrees) == 5
+    assert all(not root.exists() for root, _ in candidate_worktrees)
+    assert [sha for root, sha in worktrees if root == evidence] == [
+        discovery.git(evidence, "rev-parse", "main~1"), result["head_sha"],
+    ]
     assert discovery.git(evidence, "worktree", "list", "--porcelain").count("worktree ") == 1
     assert result["discovered"] == 2
     assert result["completed"] == ["adult-boundary", "double-coverage"]
@@ -100,9 +104,10 @@ def test_goal_discovers_repairs_and_keeps_git_evidence(tmp_path, live_policy, mo
         ("double-coverage", "RUNNING"), ("double-coverage", "SUCCEEDED"),
     ]
     boundary = [payload for kind, task, payload in events
-                if kind == "verification.completed" and task == "adult-boundary"]
+                if kind == "verification.completed" and task == "adult-boundary"
+                and payload["stage"] != "post_integration"]
     assert [event["exit_code"] for event in boundary] == [1, 1, 0]
-    assert [event["test_sha"] for event in boundary] == [sha for _, sha in worktrees[:3]]
+    assert [event["test_sha"] for event in boundary] == [sha for _, sha in candidate_worktrees[:3]]
     for event in boundary:
         assert event["test_report"]["exit_code"] == event["exit_code"]
         assert Path(event["test_report"]["command"][-1]).name == "fixture_checks.py"
@@ -121,6 +126,13 @@ def test_goal_discovers_repairs_and_keeps_git_evidence(tmp_path, live_policy, mo
         verification, review = [by_id[ref] for ref in decision["payload"]["evidence_refs"]]
         assert review["payload"]["input_fields"] == ["candidate", "criteria"]
         assert verification["payload"]["head_sha"] == review["payload"]["head_sha"] == decision["payload"]["head_sha"]
+        if decision["payload"]["decision"] == "approved":
+            payload = decision["payload"]
+            postcheck = by_id[payload["post_integration_verification_id"]]
+            assert postcheck["payload"]["stage"] == "post_integration"
+            assert postcheck["payload"]["passed"] is True
+            assert postcheck["payload"]["test_sha"] == payload["head_sha"]
+            assert discovery.git(evidence, "rev-parse", payload["head_sha"] + "^") == payload["base_sha"]
     checkpoints = [event["sequence"] for event in pack["events"] if event["type"] == "run.checkpointed"]
     assert len(checkpoints) == 2
     assert checkpoints == result["checkpoint_sequences"]
@@ -146,6 +158,69 @@ def test_exhausted_rework_does_not_advance_main(tmp_path, live_policy, monkeypat
     assert events[-2][2]["to"] == "BLOCKED"
     assert events[-1][0] == "run.checkpointed"
     assert events[-1][2]["state"] == "BLOCKED"
+
+
+@pytest.mark.parametrize("retries", [0, 1])
+def test_post_integration_failure_rolls_back_and_reenters_gate(tmp_path, live_policy, monkeypatch, retries):
+    evidence = tmp_path / "evidence"
+    tested_heads = []
+
+    class RepairingGemini(ScriptedGemini):
+        def implement(self, agent, task, base, feedback, *, criteria, timeout_seconds):
+            if task == discovery.BOUNDARY.key:
+                if tested_heads:
+                    assert "Post-integration verification failed" in feedback.summary
+                    assert discovery.git(evidence, "rev-parse", "main") == tested_heads[0][0]
+                    assert discovery.git(evidence, "rev-parse", "HEAD") == tested_heads[0][0]
+                    assert base == discovery.SOURCES[0]
+                revised = base.replace("age > 18", "age >= 18")
+                return self.result(patch_for(discovery.SOURCE_PATH, base, revised))
+            return super().implement(agent, task, base, feedback, criteria=criteria,
+                                     timeout_seconds=timeout_seconds)
+
+    verify_worktree = discovery.verify_worktree
+
+    def fail_first_postcheck(root, snapshot, timeout, *, require_coverage):
+        report, failures = verify_worktree(root, snapshot, timeout, require_coverage=require_coverage)
+        if root == evidence:
+            head = discovery.git(evidence, "rev-parse", "HEAD")
+            assert head == discovery.git(evidence, "rev-parse", "main")
+            tested_heads.append((discovery.git(evidence, "rev-parse", head + "^"), head))
+            if len(tested_heads) == 1:
+                assert report.exit_code == 0
+                return discovery.TestReport(report.command, 1), ["simulated_post_integration_failure"]
+        return report, failures
+
+    monkeypatch.setattr(discovery, "GeminiAdapter", RepairingGemini)
+    monkeypatch.setattr(discovery, "verify_worktree", fail_first_postcheck)
+    store = EventStore(tmp_path / "run.db", reduce_tick)
+    policy = live_policy.model_copy(update={"max_rework_attempts": retries})
+    result = discovery.run_discovery(store, policy, evidence)
+    events = store.read(discovery.PROJECT)
+    by_id = {event.event_id: event for event in events}
+    boundary = [event for event in events if event.task_id == discovery.BOUNDARY.key]
+    decisions = [event.payload for event in boundary if event.type == "integration.completed"]
+    rejected = decisions[0]
+    base, head = tested_heads[0]
+    assert (rejected["base_sha"], rejected["head_sha"], rejected["rollback_sha"]) == (base, head, base)
+    assert rejected["decision"] == "rejected"
+    assert by_id[rejected["post_integration_verification_id"]].payload["passed"] is False
+    states = [event.payload for event in boundary if event.type == "task.state.changed"]
+    if retries:
+        assert [state["to"] for state in states] == ["RUNNING", "RETRY_WAIT", "RUNNING", "SUCCEEDED"]
+        assert states[1]["phase"] == "REWORK"
+        approved = decisions[1]
+        assert approved["decision"] == "approved"
+        assert approved["head_sha"] != head
+        assert approved["base_sha"] == base
+        assert set(approved["evidence_refs"]).isdisjoint(rejected["evidence_refs"])
+        assert result["completed"] == [discovery.BOUNDARY.key, discovery.COVERAGE.key]
+    else:
+        assert [state["to"] for state in states] == ["RUNNING", "BLOCKED"]
+        assert len(decisions) == 1
+        assert result["completed"] == []
+        assert result["head_sha"] == discovery.git(evidence, "rev-parse", "main") == base
+        assert discovery.read_candidate(evidence)[0] == discovery.SOURCES[0]
 
 
 @pytest.fixture
