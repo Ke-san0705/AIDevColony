@@ -52,12 +52,14 @@
 - P3-01 完了（2026-12-09）：PR #31 をマージ（4e312138）、Issue #25 は自動クローズ。テスト 359 件成功（監視側で再実行して確認）、Gemini 評価 98/100・mergeable・指摘なし。監視側 VM のプロキシ経由で live-discover の初回 propose が成功したことを確認（tool.completed、model gemini-3.5-flash）
 - P3-01 live 実測（2026-12-09）：監視側 VM から live-discover を実行し終了コード 0 で完了。2 件の課題（adult-boundary、double-coverage）を発見・処理し、fixture Git の main（e4c4cf14）に統合。AC-01・AC-02・AC-04 を PASS に更新（VALIDATION.md）。AC-03 は推薦・引き渡しのイベントが無かったため NOT_RUN のまま
 - P3-02 開始（2026-12-09）：Codex タスクを開始（https://chatgpt.com/local/6b1844c0-1228-83ec-8dca-450d0650b151）。Recents に既存タスクなし、環境「AIDevColony」確認済み
+- P3-02 完了（2026-12-09）：PR #32 をマージ（767dab4b）、Issue #26 は自動クローズ。テスト 366 件成功（監視側で再実行して確認）、Gemini 評価 98/100・mergeable・指摘なし
+- P3-03 開始（2026-12-09）：Codex タスクを開始（https://chatgpt.com/local/6b1847cd-47c4-83e8-a0ac-5c51cf289147）。Recents に既存タスクなし、環境「AIDevColony」確認済み
 
 | タスク | Issue | 状態 |
 |---|---|---|
 | P3-01 プロキシ対応と live 実測の再開 | #25 | 完了（PR #31 マージ、2026-12-09） |
-| P3-02 worktree 隔離の実装 | #26 | 進行中 |
-| P3-03 信頼側のテスト実行と独立ゲート | #27 | 未着手 |
+| P3-02 worktree 隔離の実装 | #26 | 完了（PR #32 マージ、2026-12-09） |
+| P3-03 信頼側のテスト実行と独立ゲート | #27 | 進行中 |
 | P3-04 成果統合 | #28 | 未着手 |
 | P3-05 CI ワークフローの用意 | #29 | 未着手 |
 | P3-06 P3 出口の証明 | #30 | 未着手 |
