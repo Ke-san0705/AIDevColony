@@ -159,4 +159,29 @@ CREATE TABLE IF NOT EXISTS coordinator_operations (
     PRIMARY KEY (project_id, idempotency_key)
 );
 
+CREATE TABLE IF NOT EXISTS execution_ticks (
+    project_id TEXT NOT NULL REFERENCES projects (project_id),
+    tick_id TEXT NOT NULL,
+    started_at REAL NOT NULL,
+    PRIMARY KEY (project_id, tick_id)
+);
+
+CREATE TABLE IF NOT EXISTS execution_reservations (
+    project_id TEXT NOT NULL,
+    reservation_id TEXT NOT NULL,
+    tick_id TEXT NOT NULL,
+    utc_day TEXT NOT NULL,
+    provider_calls INTEGER NOT NULL CHECK (provider_calls >= 0),
+    active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
+    PRIMARY KEY (project_id, reservation_id),
+    FOREIGN KEY (project_id, tick_id) REFERENCES execution_ticks (project_id, tick_id)
+);
+
+CREATE INDEX IF NOT EXISTS execution_reservations_tick
+ON execution_reservations (project_id, tick_id);
+CREATE INDEX IF NOT EXISTS execution_reservations_day
+ON execution_reservations (project_id, utc_day);
+CREATE INDEX IF NOT EXISTS execution_reservations_active
+ON execution_reservations (project_id) WHERE active = 1;
+
 COMMIT;
