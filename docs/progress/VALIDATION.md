@@ -6,10 +6,10 @@
 
 | ID | 受入条件（要約） | 主な Phase | 検証方法 | 現在の状態 | 備考 |
 |---|---|---|---|---|---|
-| AC-01 | 複数 AI 個体が異なるセッションで動作し、実装と独立レビューが分離される | P2 | 実 provider で個体 ID・session/run 参照・レビュー成果を確認 | NOT_RUN | P2 は同一 Gemini provider 内のセッション分離を検証する。別モデルによる独立検証は対象外。HTTP スタブによる回帰テストと実 API の検証は別扱いとする。[P2-06 の判定根拠](#p2-06-の判定根拠) |
-| AC-02 | 目標設定後、人間の個別指示なしに有益な課題を2件以上発見・処理する | P3 | 課題根拠、開始/完了イベント、Git/CI 証拠 | NOT_RUN | デモ repo での実証が前提。[P2-06 の判定根拠](#p2-06-の判定根拠) |
-| AC-03 | 自薦/推薦と実行結果に基づく役割変更または引き渡しが1回以上ある | P2 | 提案・決定・担当変更イベント | NOT_RUN | P1 では状態とイベントの受け皿のみ用意。[P2-06 の判定根拠](#p2-06-の判定根拠) |
-| AC-04 | 故意の失敗ケースで不合格となり、上限内で修正・再評価する | P3（経路の前提は P1-06） | 失敗と修正前後の SHA・テスト結果 | NOT_RUN | mock 経路は P1-06 で用意するが、実 AI での実証までは NOT_RUN。[P2-06 の判定根拠](#p2-06-の判定根拠) |
+| AC-01 | 複数 AI 個体が異なるセッションで動作し、実装と独立レビューが分離される | P2 | 実 provider で個体 ID・session/run 参照・レビュー成果を確認 | PASS | P2 は同一 Gemini provider 内のセッション分離を検証する。別モデルによる独立検証は対象外。HTTP スタブによる回帰テストと実 API の検証は別扱いとする。[P2-06 の判定根拠](#p2-06-の判定根拠)／[P3-01 の live 実測](#p3-01-の判定根拠)（2026-12-09、相関 ID 6096ad71-45f0-49b7-b5b8-6ac4be6833cd） |
+| AC-02 | 目標設定後、人間の個別指示なしに有益な課題を2件以上発見・処理する | P3 | 課題根拠、開始/完了イベント、Git/CI 証拠 | PASS | デモ repo での実証が前提。[P2-06 の判定根拠](#p2-06-の判定根拠)／[P3-01 の live 実測](#p3-01-の判定根拠)（2026-12-09、相関 ID 6096ad71-45f0-49b7-b5b8-6ac4be6833cd、2 件の課題を完了し fixture Git の main に統合） |
+| AC-03 | 自薦/推薦と実行結果に基づく役割変更または引き渡しが1回以上ある | P2 | 提案・決定・担当変更イベント | NOT_RUN | P1 では状態とイベントの受け皿のみ用意。[P2-06 の判定根拠](#p2-06-の判定根拠)／[P3-01 の live 実測](#p3-01-の判定根拠)（2026-12-09 の実行には推薦・引き渡しのイベントが無かったため NOT_RUN のまま） |
+| AC-04 | 故意の失敗ケースで不合格となり、上限内で修正・再評価する | P3（経路の前提は P1-06） | 失敗と修正前後の SHA・テスト結果 | PASS | mock 経路は P1-06 で用意するが、実 AI での実証までは NOT_RUN。[P2-06 の判定根拠](#p2-06-の判定根拠)／[P3-01 の live 実測](#p3-01-の判定根拠)（2026-12-09、2 件とも attempt 0 の不合格と修正後の attempt 1 の合格を照合） |
 | AC-05 | 同じ run の再配信で二重の外部操作が発生しない | P1 | リース・冪等性テスト、Git/PR 記録 | NOT_RUN | P1-03 の受入条件に相当テストを含む。P1 出口で PASS 判定に進める候補 |
 | AC-06 | プロセス中断・再起動で未完了作業を復旧する | P1 | チェックポイント、再開結果、成果物整合 | NOT_RUN | P1-02／P1-05 の受入条件に相当テストを含む |
 | AC-07 | 停止後に新規作業が起動せず、所有プロセスが回収される。再開は許可条件を満たす | P1（一部 P5） | 停止時刻、起動拒否、残留確認、再開証拠 | NOT_RUN | P1-04 の受入条件に相当テストを含む。「所有プロセスの回収」は実行形態（Actions/常駐）確定後に追加検証 |
@@ -71,3 +71,37 @@ SQLite の `tool.completed`（`operation = propose`）で確認する。
 `evidence.json`、fixture Git 履歴、SQLite を同一実行分として保管し、
 上記の AC ごとに証拠を照合する。接続できない場合は、得られた終了コードと
 失敗段階を記録し、該当 AC は `NOT_RUN` のまま P3-02 以降へ進む。
+### live 実測（監視側、2026-12-09 02:51〜02:56 JST）
+
+PR #31 のコード（ADC コミット `5deadf4c`、マージ済み `4e312138`）から監視側 VM で
+live-discover を実行。Gemini API キーはサロゲート経由で環境変数にのみ注入。
+UTC 実行日時 2026-12-08T17:51〜17:55、CLI 終了コード 0。
+相関 ID `6096ad71-45f0-49b7-b5b8-6ac4be6833cd`、目標「Improve correctness and test
+coverage of the local eligibility module.」。発見 2 件、完了 2 件
+（`adult-boundary`、`double-coverage`）。証拠パック（`evidence.json`、fixture Git
+履歴、SQLite `run.db`）は監視側に保管。
+
+照合結果：
+- `checkpoint_sequences` [12, 24] の最終値 24 は SQLite の `local-discovery`
+  チェックポイント（sequence 24、`live_tick.head_sha = e4c4cf14...`）と一致。
+- `live_tick.head_sha`（`e4c4cf1477a5367eaa03103a2e57227328009ef5`）は fixture Git の
+  `main` と一致。
+- セッション分離：planner `gemini:f050cab0...`、implementer `gemini:05bd8a3a...`、
+  reviewer `gemini:9ad0c640...` の3つの異なる `session_ref` で実 API を呼び出し。
+  レビュー入力は `candidate`・`criteria` のみで、`input_sha256` が
+  `tool.completed` と `task.review.completed` で一致。
+- `adult-boundary`：`verification.completed` attempt 0 は不合格（exit 1、
+  `failures: [is_adult]`）→ 実装 → attempt 1 は合格（exit 0）、候補 SHA
+  `24507948...`。`double-coverage`：attempt 0 は不合格（exit 1、
+  `failures: [missing_double_coverage]`）→ attempt 1 は合格（exit 0）、候補 SHA
+  `e4c4cf14...`。いずれも再作業上限（`rework_limit: 1`）内。
+- AC-03 に該当する推薦・決定・担当変更・後任の実装イベントはこの実行には無く、
+  AC-03 は NOT_RUN のまま。
+
+| ID | 状態 | 今回の判定根拠 |
+|---|---|---|
+| AC-01 | PASS | 実 API 応答による3セッションの分離と独立レビューを確認（上記）。 |
+| AC-02 | PASS | 2 件の課題を同一相関 ID で発見・処理し、fixture Git の `main`（`e4c4cf14...`）に統合コミットを確認。 |
+| AC-03 | NOT_RUN | 推薦・引き渡しのイベントがこの実行には無い。 |
+| AC-04 | PASS | 2 件とも attempt 0 の不合格と修正後の attempt 1 の合格を検証イベントと候補 SHA で照合。 |
+
