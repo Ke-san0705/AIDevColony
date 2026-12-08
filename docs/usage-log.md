@@ -9,3 +9,4 @@ Gemini API の使用量（usageMetadata）を記録する台帳。
 | 2026-12-08 15:2x JST | PR #9（Issue #3）Gemini 評価 | gemini-3.6-flash（指定は gemini-3.5-flash） | 6028 | 1123 | 10981 | 思考トークン 3830。評価結果：100/100・mergeable・指摘なし。gemini-3.6-flash は 60 秒タイムアウトが2回、gemini-3.5-flash-lite は 503 のため gemini-3.5-flash で評価 |
 | 2026-12-08 15:3x JST | PR #10（Issue #4）Gemini 評価 | gemini-3.6-flash | 9394 | 519 | 12124 | 思考トークン 2211。評価結果：100/100・mergeable・指摘なし |
 | 2026-12-08 20:4x JST | PR #11（Issue #5）Gemini 評価 | gemini-3.5-flash-lite（gemini-3.6-flash は 503、gemini-3.5-flash は 60 秒タイムアウトのためフォールバック） | 6589 | 641 | 7230 | 評価結果：96/100・mergeable with minor notes。指摘は README 文末脱落 [中] とテスト環境の将来的懸念 [低]。README 指摘が実コードで裏付けられたため PR #11 はマージ保留 |
+| 2026-12-08 21:0x JST | PR #11（Issue #5）Gemini 再評価（README 修正後） | gemini-3.1-flash-lite（gemini-3.6-flash は 60 秒タイムアウト、gemini-3.5-flash-lite と gemini-3.5-flash は 503 のためフォールバック） | 6191 | 523 | 6714 | 評価結果：100/100・mergeable・指摘なし。前回 [中] の README 文末脱落は修正済みと確認。PR #11 をマージ（6c73ff7） |
