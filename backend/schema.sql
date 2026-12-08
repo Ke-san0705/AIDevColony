@@ -134,4 +134,29 @@ CREATE TABLE IF NOT EXISTS checkpoints (
     PRIMARY KEY (project_id, sequence)
 );
 
+-- The generation survives lease release and database reopen.
+CREATE TABLE IF NOT EXISTS task_fences (
+    project_id TEXT NOT NULL,
+    task_id TEXT NOT NULL,
+    generation INTEGER NOT NULL CHECK (generation > 0),
+    PRIMARY KEY (project_id, task_id),
+    FOREIGN KEY (project_id, task_id) REFERENCES tasks (project_id, task_id)
+);
+
+CREATE TABLE IF NOT EXISTS task_deduplication (
+    project_id TEXT NOT NULL,
+    dedupe_key TEXT NOT NULL,
+    task_id TEXT NOT NULL,
+    PRIMARY KEY (project_id, dedupe_key),
+    FOREIGN KEY (project_id, task_id) REFERENCES tasks (project_id, task_id)
+);
+
+CREATE TABLE IF NOT EXISTS coordinator_operations (
+    project_id TEXT NOT NULL REFERENCES projects (project_id),
+    idempotency_key TEXT NOT NULL,
+    request_digest TEXT NOT NULL,
+    result TEXT NOT NULL CHECK (json_valid(result)),
+    PRIMARY KEY (project_id, idempotency_key)
+);
+
 COMMIT;
