@@ -49,7 +49,9 @@
 ## P3 タスク
 
 - P3 開始（2026-12-09）：P3 設計案（docs/design/p3-design-2026-12-09.md）をユーザーの新ルール「設計案ができたら本人の判断を待たず、即開発を開始する」により承認扱いで開始。BACKLOG に P3-01〜06 を追加し、Issue を作成した。P2 で残った live 実測の未実施（プロキシ制約）は P3-01 で対応する
-- P3-01 完了（2026-12-09）：PR #31 をマージ（4e312138）、Issue #25 は自動クローズ。テスト 359 件成功（監視側で再実行して確認）、Gemini 評価 98/100・mergeable・指摘なし。監視側 VM のプロキシ経由で live-discover の初回 propose が成功したことを確認（tool.completed、model gemini-3.5-flash）。live 実測の実行は継続中で、証拠パックが得られれば VALIDATION.md の AC-01〜04 を実測で更新するフォローアップを行う
+- P3-01 完了（2026-12-09）：PR #31 をマージ（4e312138）、Issue #25 は自動クローズ。テスト 359 件成功（監視側で再実行して確認）、Gemini 評価 98/100・mergeable・指摘なし。監視側 VM のプロキシ経由で live-discover の初回 propose が成功したことを確認（tool.completed、model gemini-3.5-flash）
+- P3-01 live 実測（2026-12-09）：監視側 VM から live-discover を実行し終了コード 0 で完了。2 件の課題（adult-boundary、double-coverage）を発見・処理し、fixture Git の main（e4c4cf14）に統合。AC-01・AC-02・AC-04 を PASS に更新（VALIDATION.md）。AC-03 は推薦・引き渡しのイベントが無かったため NOT_RUN のまま
+- P3-02 開始（2026-12-09）：Codex タスクを開始（https://chatgpt.com/local/6b1844c0-1228-83ec-8dca-450d0650b151）。Recents に既存タスクなし、環境「AIDevColony」確認済み
 
 | タスク | Issue | 状態 |
 |---|---|---|
@@ -62,7 +64,7 @@
 
 ## AC-01〜12 の状態
 
-全て NOT_RUN（詳細と根拠は docs/progress/VALIDATION.md）。P1 の出口テストは AC の前提整備であり、AC の状態は変えない。
+AC-01・AC-02・AC-04 は live 実測（2026-12-09、相関 ID 6096ad71-45f0-49b7-b5b8-6ac4be6833cd）で PASS。AC-03 を含む残りは NOT_RUN（詳細と根拠は docs/progress/VALIDATION.md）。P1 の出口テストは AC の前提整備であり、AC の状態は変えない。
 
 ## 費用・利用量
 
@@ -80,6 +82,6 @@
 
 ## 次に自律実行するタスク・再開条件
 
-- P3 進行中（2026-12-09 開始）。P3-01 から直列に進める。P1・P2 の完了は製品の完成ではない（AC-01〜12 はすべて NOT_RUN。VALIDATION.md のとおり）。P2 で残った live 実測は P3-01 でプロキシ対応とともに再開する
+- P3 進行中（2026-12-09 開始）。P3-02 から直列に進める。P1・P2 の完了は製品の完成ではない（AC-01・AC-02・AC-04 は live 実測で PASS、AC-03 を含む残りは NOT_RUN。VALIDATION.md のとおり）
 
 
