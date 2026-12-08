@@ -74,25 +74,29 @@ class EventStore:
 
     def append(self, draft: EventDraft) -> Event:
         """Validate again at the persistence boundary and assign the next cursor."""
-        draft = EventDraft.model_validate(draft.model_dump())
         with self._transaction(write=True) as db:
-            sequence = db.execute(
-                "SELECT COALESCE(MAX(sequence), 0) FROM events WHERE project_id = ?",
-                (draft.project_id,),
-            ).fetchone()[0] + 1
-            event = Event.model_validate({**draft.model_dump(), "sequence": sequence})
-            fields = event.model_dump(mode="json")
-            fields["payload"] = json.dumps(fields["payload"], allow_nan=False)
-            db.execute(
-                """INSERT INTO events (
-                       project_id, sequence, event_id, schema_version, timestamp, type,
-                       agent_id, task_id, run_id, correlation_id, source, mode, payload
-                   ) VALUES (
-                       :project_id, :sequence, :event_id, :schema_version, :timestamp, :type,
-                       :agent_id, :task_id, :run_id, :correlation_id, :source, :mode, :payload
-                   )""",
-                fields,
-            )
+            return self._append(db, draft)
+
+    @staticmethod
+    def _append(db: sqlite3.Connection, draft: EventDraft) -> Event:
+        draft = EventDraft.model_validate(draft.model_dump())
+        sequence = db.execute(
+            "SELECT COALESCE(MAX(sequence), 0) FROM events WHERE project_id = ?",
+            (draft.project_id,),
+        ).fetchone()[0] + 1
+        event = Event.model_validate({**draft.model_dump(), "sequence": sequence})
+        fields = event.model_dump(mode="json")
+        fields["payload"] = json.dumps(fields["payload"], allow_nan=False)
+        db.execute(
+            """INSERT INTO events (
+                   project_id, sequence, event_id, schema_version, timestamp, type,
+                   agent_id, task_id, run_id, correlation_id, source, mode, payload
+               ) VALUES (
+                   :project_id, :sequence, :event_id, :schema_version, :timestamp, :type,
+                   :agent_id, :task_id, :run_id, :correlation_id, :source, :mode, :payload
+               )""",
+            fields,
+        )
         return event
 
     def read(self, project_id: str, *, after: int = 0) -> list[Event]:
