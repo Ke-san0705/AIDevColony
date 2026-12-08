@@ -90,3 +90,13 @@ python -m backend live-discover --db discovery.db --policy /path/to/live-policy.
 `attempt/*` から評価した候補を、SQLite の `local-discovery` のイベントから
 課題の根拠、開始、検証結果、レビュー結果、完了とそれらに対応する SHA を確認
 できる。サマリーの `correlation_id` で同じ実行のイベントを追跡できる。
+
+P2-06 の証拠採取では、新規 DB と新規証拠ディレクトリを使う。各課題の
+tick は、検証・レビューを参照する `integration.completed` と、最終状態を
+含む SQLite チェックポイントを記録する。レビュー担当が修正と企画担当への
+引き渡しを推薦した場合、再作業枠の範囲で担当変更を記録して実行する。
+
+正常に終了した実行や、再作業上限で止まった実行では、`--evidence` 内の
+`evidence.json` に同一相関 ID のイベントとチェックポイント番号を出力する。
+実行エラー時は SQLite に記録された途中経過を確認できる。判定方法は
+[VALIDATION.md](docs/progress/VALIDATION.md#p2-06-の判定根拠) を参照。

@@ -58,6 +58,8 @@ def reduce_tick(state: State, event: Event) -> State:
     """Project the latest tick summary for the local CLI."""
     if event.type == EventType.RUN_CHECKPOINTED and event.source == "tick":
         return {**state, "tick": event.payload}
+    if event.type == EventType.RUN_CHECKPOINTED and event.source == "discovery" and event.mode == "live":
+        return {**state, "live_tick": event.payload}
     return state
 
 
