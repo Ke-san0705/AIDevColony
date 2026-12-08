@@ -14,3 +14,4 @@ Gemini API の使用量（usageMetadata）を記録する台帳。
 | 2026-12-09 01:1x JST | PR #19（Issue #13）Gemini 評価 | gemini-3.5-flash-lite（gemini-3.5-flash は 503 のためフォールバック） | 4960 | 478 | 5438 | 評価結果：100/100・mergeable・指摘なし。PR #19 をマージ（be072f3） |
 | 2026-12-09 01:2x JST | PR #20（Issue #14）Gemini 評価 | gemini-3.5-flash-lite（gemini-3.5-flash は 60 秒タイムアウトのためフォールバック） | 5719 | 558 | 6277 | 評価結果：98/100・mergeable。[中] 指摘1件（test_results 偽装防止の堅牢化提案）は実コードで検証し、extra="forbid" による拒否とテストで担保済みのため非ブロッカーと判断。PR #20 をマージ（b68e81a9） |
 | 2026-12-09 01:3x JST | PR #21（Issue #15）Gemini 評価 | gemini-3.6-flash（指定は gemini-3.5-flash） | 6792 | 902 | 10198 | 思考トークン 2504。評価結果：100/100・mergeable・指摘なし。PR #21 をマージ（9058beab） |
+| 2026-12-09 01:5x JST | PR #22（Issue #16）Gemini 評価 | gemini-3.5-flash-lite（gemini-3.5-flash は 503 のためフォールバック） | 948 | 1145 | 2093 | 評価結果：98/100・mergeable。[低] 指摘1件（live.py のマジックナンバー）のみで動作影響なし。PR #22 をマージ（693f673） |
