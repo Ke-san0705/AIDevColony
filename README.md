@@ -31,6 +31,18 @@ python -m pytest
 
 運用操作は信頼側の `Coordinator.transition_organization()` で一時停止を `PAUSING → PAUSED`、緊急停止を `STOPPING → STOPPED` と進める。中間状態に入った時点で新規の取得・起動・予約を拒否する。再起動後も状態は SQLite に保持され、明示的に `RUNNING` へ遷移したときに受付を再開する。実行プロセスの終了と回収は、プロセスを所有する実行側が担う。
 
+## ローカル tick（P1-05）
+
+```sh
+python -m backend tick --db ./demo.db --project local-demo --agent worker
+```
+
+対象の SQLite DB にプロジェクトと `provider=mock` のエージェントを事前登録する。既定ポリシーを使う場合はリポジトリを `local/demo`、既定ブランチを `main` とし、タスクを処理できるよう組織を `RUNNING` にする。独自の信頼済みポリシーは `--policy` で指定できる。
+
+1 回の tick が JSON サマリーを出力する。チェックポイントの保存に成功すると終了コード 0（候補なしの `WAITING` を含む）、設定や DB などにエラーがあれば 1、引数の誤りは 2。ライブラリからは `backend.tick.tick()` を呼べる。CLI は `backend.tick.reduce_tick` を使って直近の tick サマリーを投影する。DB ごとに同じイベント reducer を使う。
+
+処理は SQLite 内のデモ用状態遷移で、外部の AI 呼び出しやリポジトリ操作は発生しない。模擬実行 1 件につき provider 呼び出し枠を 1 件計上する。タスク更新、予算予約、チェックポイントは同時にコミットされる。途中でプロセスが終了した場合は次回の tick で再調停する。
+
 ## 開発方式
 
 GAD（Muse＝管理、Codex＝実装、Gemini＝独立レビュー、GitHub Actions＝検証）で開発する。ADC 本体は本リポジトリ内に分離して実装し、既存 GAD の資産は変更しない。
