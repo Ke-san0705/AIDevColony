@@ -4,7 +4,8 @@ from contextlib import contextmanager
 from math import isfinite
 from time import monotonic
 
-from backend.provider import Candidate, Example, Proposal, ProviderResult, ProviderTimeout, Review, Usage
+from backend.demo_types import DemoCandidate, Example
+from backend.provider import Proposal, ProviderResult, ProviderTimeout, Review, Usage
 
 DEMO_MODE = "demo"
 MOCK_USAGE = Usage(calls=1, input_tokens=0, output_tokens=0, cost_usd=0.0)
@@ -39,21 +40,21 @@ class MockAdapter:
     def implement(
         self, agent_id: str, task_id: str, base: str, feedback: Review | None,
         *, timeout_seconds: float,
-    ) -> ProviderResult[Candidate]:
+    ) -> ProviderResult[DemoCandidate]:
         with _within_timeout(timeout_seconds):
             if task_id == COVERAGE_TASK:
-                candidate = Candidate(base, (Example("double", 3, 6),))
+                candidate = DemoCandidate(base, (Example("double", 3, 6),))
             elif task_id == BUG_TASK:
                 examples = (Example("is_adult", 19, True),)
                 if feedback is not None and feedback.verdict == "changes_requested":
                     examples += (Example("is_adult", 18, True),)
-                candidate = Candidate(base.replace("age > 18", "age >= 18"), examples)
+                candidate = DemoCandidate(base.replace("age > 18", "age >= 18"), examples)
             else:
                 raise ValueError("unknown demo task")
             return ProviderResult(candidate, MOCK_USAGE)
 
     def review(
-        self, agent_id: str, task_id: str, candidate: Candidate,
+        self, agent_id: str, task_id: str, candidate: DemoCandidate,
         *, timeout_seconds: float,
     ) -> ProviderResult[Review]:
         with _within_timeout(timeout_seconds):

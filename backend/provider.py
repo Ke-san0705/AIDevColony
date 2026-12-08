@@ -26,18 +26,24 @@ class Proposal:
 
 
 @dataclass(frozen=True)
-class Example:
-    function: str
-    argument: int
-    expected: int | bool
+class TestReport:
+    """Result of a test command executed by the trusted runner."""
+
+    command: tuple[str, ...]
+    exit_code: int
 
 
 @dataclass(frozen=True)
-class Candidate:
-    """An in-memory snapshot and proposed test examples for the P1 fixture."""
+class Patch:
+    """A unified diff and its repository-relative paths.
 
-    source: str
-    examples: tuple[Example, ...]
+    The trusted runner attaches test results after applying the diff.
+    An empty tuple means no test runs have been reported.
+    """
+
+    diff: str
+    changed_files: tuple[str, ...]
+    test_results: tuple[TestReport, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -67,9 +73,9 @@ class ProviderAdapter(Protocol):
     def implement(
         self, agent_id: str, task_id: str, base: str, feedback: Review | None,
         *, timeout_seconds: float,
-    ) -> ProviderResult[Candidate]: ...
+    ) -> ProviderResult[Patch]: ...
 
     def review(
-        self, agent_id: str, task_id: str, candidate: Candidate,
+        self, agent_id: str, task_id: str, candidate: Patch,
         *, timeout_seconds: float,
     ) -> ProviderResult[Review]: ...

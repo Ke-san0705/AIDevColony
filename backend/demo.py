@@ -12,12 +12,13 @@ from uuid import uuid4
 from pydantic import JsonValue
 
 from backend.coordinator import Coordinator
+from backend.demo_types import DemoCandidate
 from backend.event_store import EventStore
 from backend.events import EventDraft, EventType
 from backend.execution_control import ExecutionControl
 from backend.mock_adapter import BUG_TASK, DEMO_MODE, DEMO_TASKS, MockAdapter
 from backend.policy import Operation, PolicyConfig, PolicyDenied
-from backend.provider import Candidate, ProviderAdapter, Usage
+from backend.provider import Usage
 from backend.state_machine import OrganizationState
 
 PROJECT = "local-demo"
@@ -135,7 +136,7 @@ def seed_demo(store: EventStore, policy: PolicyConfig, scenario: str) -> str:
         context = {"agent_id": PLANNER, "task_id": task_id, "source": "mock_adapter",
                    "run_id": reservation.reservation_id, "correlation_id": seed_id}
         record(store, PROJECT, EventType.TOOL_STARTED, {"operation": "propose"}, **context)
-        adapter: ProviderAdapter = MockAdapter()
+        adapter = MockAdapter()
         result = adapter.propose(
             PLANNER, scenario, timeout_seconds=(reservation.deadline - datetime.now(UTC)).total_seconds(),
         )
@@ -154,7 +155,7 @@ def read_fixture(policy: PolicyConfig, project_id: str, operation: Operation) ->
     return (ROOT / SOURCE_PATH).read_text(encoding="utf-8")
 
 
-def verify(task_id: str, candidate: Candidate) -> bool:
+def verify(task_id: str, candidate: DemoCandidate) -> bool:
     """Check the permitted fixture implementation and evaluate proposed examples."""
     expected = _EXPECTED if task_id == BUG_TASK else _EXPECTED.replace("age >= 18", "age > 18")
     try:
@@ -175,6 +176,6 @@ def verify(task_id: str, candidate: Candidate) -> bool:
     return bool(candidate.examples)
 
 
-def candidate_digest(candidate: Candidate) -> str:
+def candidate_digest(candidate: DemoCandidate) -> str:
     body = json.dumps(asdict(candidate), sort_keys=True).encode()
     return sha256(body).hexdigest()

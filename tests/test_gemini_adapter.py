@@ -1,9 +1,12 @@
 """Exercise the Gemini adapter against scripted HTTP responses on loopback."""
 
+from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import logging
 from queue import Queue
+import subprocess
+import sys
 from threading import Event, Thread
 from time import monotonic
 
@@ -14,7 +17,8 @@ from backend.demo import usage_payload
 from backend.event_store import EventStore
 from backend.events import EventDraft, EventType
 from backend.gemini_adapter import GEMINI_MODELS, GeminiAdapter, GeminiError, GeminiRateLimit
-from backend.provider import Candidate, Example, Proposal, ProviderTimeout, Review, Usage
+from backend.provider import Patch, Proposal, ProviderAdapter, ProviderTimeout, Review, Usage
+from backend.provider import TestReport as PatchTestReport
 
 FAKE_KEY = "dummy-key-for-mock-http"
 RAW_PROMPT = "private test prompt"
@@ -176,31 +180,77 @@ def test_invalid_timeout_is_rejected_before_http(http, timeout, error):
     assert requests == []
 
 
-def test_provider_operations_use_existing_result_types(http):
+def test_provider_patch_round_trip(http, tmp_path):
     replies, requests = http
+    base = "def is_adult(age):\n    return age > 18\n"
+    diff = (
+        "--- a/eligibility.py\n"
+        "+++ b/eligibility.py\n"
+        "@@ -1,2 +1,2 @@\n"
+        " def is_adult(age):\n"
+        "-    return age > 18\n"
+        "+    return age >= 18\n"
+    )
+    (tmp_path / "eligibility.py").write_text(base)
+    (tmp_path / "test_eligibility.py").write_text(
+        "import unittest\n"
+        "from eligibility import is_adult\n"
+        "\n"
+        "class EligibilityTest(unittest.TestCase):\n"
+        "    def test_boundary(self):\n"
+        "        self.assertTrue(is_adult(18))\n"
+    )
     for value in (
         {"task_id": "t1", "dedupe_key": "test", "criteria": ["Cover the boundary"]},
-        {"source": "updated", "examples": [{"function": "check", "argument": 18, "expected": True}]},
+        {"diff": diff, "changed_files": ["eligibility.py"]},
         {"verdict": "approved", "summary": "Boundary covered"},
     ):
         replies.put((200, response(json.dumps(value)), None))
 
-    adapter = GeminiAdapter()
+    adapter: ProviderAdapter = GeminiAdapter()
     assert adapter.propose("planner", "add coverage", timeout_seconds=2).value == (
         Proposal("t1", "test", ("Cover the boundary",))
     )
-    candidate = adapter.implement("implementer", "t1", "original", None, timeout_seconds=2).value
-    assert candidate == Candidate("updated", (Example("check", 18, True),))
-    assert adapter.review("reviewer", "t1", candidate, timeout_seconds=2).value == (
+    patch = adapter.implement("implementer", "t1", base, None, timeout_seconds=2).value
+    assert patch == Patch(diff, ("eligibility.py",))
+
+    subprocess.run(["git", "apply", "-"], input=patch.diff, text=True, cwd=tmp_path, check=True)
+    assert (tmp_path / "eligibility.py").read_text() == base.replace(">", ">=")
+    command = (sys.executable, "-m", "unittest", "test_eligibility")
+    result = subprocess.run(command, cwd=tmp_path, check=True)
+    verified_patch = replace(patch, test_results=(PatchTestReport(command, result.returncode),))
+    assert adapter.review("reviewer", "t1", verified_patch, timeout_seconds=2).value == (
         Review("approved", "Boundary covered")
     )
     assert all(body["generationConfig"] == {"responseMimeType": "application/json"}
                for _, _, body in requests)
+    review_prompt = requests[-1][2]["contents"][0]["parts"][0]["text"]
+    assert json.loads(review_prompt.splitlines()[-1]) == {
+        "agent_id": "reviewer",
+        "task_id": "t1",
+        "candidate": {
+            "diff": diff,
+            "changed_files": ["eligibility.py"],
+            "test_results": [{"command": list(command), "exit_code": 0}],
+        },
+    }
+
+
+def test_implement_rejects_provider_supplied_test_results(http):
+    replies, _ = http
+    value = {
+        "diff": "",
+        "changed_files": [],
+        "test_results": [{"command": ["pytest"], "exit_code": 0}],
+    }
+    replies.put((200, response(json.dumps(value)), None))
+    with pytest.raises(GeminiError, match="invalid operation result"):
+        GeminiAdapter().implement("implementer", "t1", "original", None, timeout_seconds=2)
 
 
 def test_invalid_typed_result_has_no_raw_validation_context(http):
     replies, _ = http
     replies.put((200, response(json.dumps({"verdict": RAW_PROMPT, "summary": FAKE_KEY})), None))
     with pytest.raises(GeminiError, match="invalid operation result") as failure:
-        GeminiAdapter().review("reviewer", "t1", Candidate("source", ()), timeout_seconds=2)
+        GeminiAdapter().review("reviewer", "t1", Patch("", ()), timeout_seconds=2)
     assert failure.value.__context__ is None
