@@ -1,0 +1,158 @@
+"""SQLite repository for v1 events and project checkpoints."""
+
+import json
+import sqlite3
+from collections.abc import Callable, Iterator
+from contextlib import closing, contextmanager
+from dataclasses import dataclass
+from pathlib import Path
+
+from pydantic import JsonValue, TypeAdapter
+
+from backend.events import Event, EventDraft, NonBlank
+
+_SCHEMA = Path(__file__).with_name("schema.sql")
+_PROJECT_ID = TypeAdapter(NonBlank, config={"hide_input_in_errors": True})
+_MAX_SEQUENCE = 2**63 - 1
+
+type State = dict[str, JsonValue]
+type Reducer = Callable[[State, Event], State]
+
+
+@dataclass(frozen=True)
+class Snapshot:
+    project_id: str
+    sequence: int
+    state: State
+
+
+class EventStore:
+    """Store one deterministic projection of the v1 event stream per database.
+
+    The reducer starts with an empty object and returns JSON object state.
+    Keep its semantics stable for existing checkpoints. Persist only state
+    derived from approved event data and keep the reducer free of side effects.
+    """
+
+    def __init__(self, path: Path, reducer: Reducer) -> None:
+        self._path = path
+        self._reducer = reducer
+        with closing(self._connect()) as db:
+            if db.execute("PRAGMA journal_mode = WAL").fetchone()[0] != "wal":
+                raise RuntimeError("the event store requires a file-backed WAL database")
+            db.executescript(_SCHEMA.read_text(encoding="utf-8"))
+
+    def _connect(self) -> sqlite3.Connection:
+        db = sqlite3.connect(self._path, timeout=10, isolation_level=None)
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA foreign_keys = ON")
+        return db
+
+    @contextmanager
+    def _transaction(self, *, write: bool = False) -> Iterator[sqlite3.Connection]:
+        with closing(self._connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
+            yield db
+
+    def create_project(
+        self,
+        project_id: str,
+        *,
+        repo_ref: str,
+        goal: str,
+        default_branch: str,
+        state: str,
+        policy_id: str | None = None,
+    ) -> None:
+        project_id = _PROJECT_ID.validate_python(project_id)
+        with self._transaction(write=True) as db:
+            db.execute(
+                """INSERT INTO projects (project_id, repo_ref, goal, default_branch, state, policy_id)
+                   VALUES (?, ?, ?, ?, ?, ?)""",
+                (project_id, repo_ref, goal, default_branch, state, policy_id),
+            )
+
+    def append(self, draft: EventDraft) -> Event:
+        """Validate again at the persistence boundary and assign the next cursor."""
+        draft = EventDraft.model_validate(draft.model_dump())
+        with self._transaction(write=True) as db:
+            sequence = db.execute(
+                "SELECT COALESCE(MAX(sequence), 0) FROM events WHERE project_id = ?",
+                (draft.project_id,),
+            ).fetchone()[0] + 1
+            event = Event.model_validate({**draft.model_dump(), "sequence": sequence})
+            fields = event.model_dump(mode="json")
+            fields["payload"] = json.dumps(fields["payload"], allow_nan=False)
+            db.execute(
+                """INSERT INTO events (
+                       project_id, sequence, event_id, schema_version, timestamp, type,
+                       agent_id, task_id, run_id, correlation_id, source, mode, payload
+                   ) VALUES (
+                       :project_id, :sequence, :event_id, :schema_version, :timestamp, :type,
+                       :agent_id, :task_id, :run_id, :correlation_id, :source, :mode, :payload
+                   )""",
+                fields,
+            )
+        return event
+
+    def read(self, project_id: str, *, after: int = 0) -> list[Event]:
+        """Read events strictly after the project cursor, in sequence order."""
+        if type(after) is not int or not 0 <= after <= _MAX_SEQUENCE:
+            raise ValueError("after must be a nonnegative SQLite integer")
+        project_id = _PROJECT_ID.validate_python(project_id)
+        with self._transaction() as db:
+            return list(self._events(db, project_id, after))
+
+    @staticmethod
+    def _events(db: sqlite3.Connection, project_id: str, after: int) -> Iterator[Event]:
+        rows = db.execute(
+            "SELECT * FROM events WHERE project_id = ? AND sequence > ? ORDER BY sequence",
+            (project_id, after),
+        )
+        for row in rows:
+            data = dict(row)
+            data["payload"] = json.loads(data["payload"])
+            yield Event.model_validate(data)
+
+    def _replay(
+        self, db: sqlite3.Connection, project_id: str, *, from_checkpoint: bool
+    ) -> Snapshot:
+        if db.execute(
+            "SELECT 1 FROM projects WHERE project_id = ?", (project_id,)
+        ).fetchone() is None:
+            raise KeyError("unknown project")
+
+        sequence = 0
+        state: State = {}
+        if from_checkpoint:
+            checkpoint = db.execute(
+                """SELECT sequence, state FROM checkpoints WHERE project_id = ?
+                   ORDER BY sequence DESC LIMIT 1""",
+                (project_id,),
+            ).fetchone()
+            if checkpoint is not None:
+                sequence = checkpoint["sequence"]
+                state = json.loads(checkpoint["state"])
+
+        for event in self._events(db, project_id, sequence):
+            state = self._reducer(state, event)
+            sequence = event.sequence
+        return Snapshot(project_id, sequence, state)
+
+    def rebuild(self, project_id: str, *, from_checkpoint: bool = True) -> Snapshot:
+        """Reconstruct state at the latest committed cursor using one read snapshot."""
+        project_id = _PROJECT_ID.validate_python(project_id)
+        with self._transaction() as db:
+            return self._replay(db, project_id, from_checkpoint=from_checkpoint)
+
+    def checkpoint(self, project_id: str) -> Snapshot:
+        """Persist the reconstructed state together with its last applied cursor."""
+        project_id = _PROJECT_ID.validate_python(project_id)
+        with self._transaction(write=True) as db:
+            snapshot = self._replay(db, project_id, from_checkpoint=True)
+            db.execute(
+                """INSERT INTO checkpoints (project_id, sequence, state) VALUES (?, ?, ?)
+                   ON CONFLICT (project_id, sequence) DO NOTHING""",
+                (project_id, snapshot.sequence, json.dumps(snapshot.state, allow_nan=False)),
+            )
+        return snapshot
