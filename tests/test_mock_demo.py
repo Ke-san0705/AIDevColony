@@ -9,7 +9,8 @@ from backend.event_store import EventStore
 from backend.events import EventType
 from backend.mock_adapter import BUG_TASK, COVERAGE_TASK, MockAdapter
 from backend.policy import PolicyDenied, load_policy
-from backend.provider import Candidate, Example, ProviderTimeout
+from backend.demo_types import DemoCandidate, Example
+from backend.provider import ProviderTimeout
 from backend.state_machine import TaskState
 from backend.tick import reduce_tick, tick
 
@@ -39,7 +40,7 @@ def test_mock_is_deterministic_and_reports_usage():
 @pytest.mark.parametrize("operation,args", [
     ("propose", (PLANNER, "coverage")),
     ("implement", (IMPLEMENTER, COVERAGE_TASK, "", None)),
-    ("review", (REVIEWER, COVERAGE_TASK, Candidate("", ()))),
+    ("review", (REVIEWER, COVERAGE_TASK, DemoCandidate("", ()))),
 ])
 def test_mock_rejects_expired_timeout(operation, args):
     with pytest.raises(ProviderTimeout):
@@ -48,9 +49,9 @@ def test_mock_rejects_expired_timeout(operation, args):
 
 def test_verifier_checks_source_and_examples_independently():
     base = (ROOT / SOURCE_PATH).read_text()
-    assert not verify(BUG_TASK, Candidate(base, (Example("is_adult", 18, True),)))
-    assert not verify(COVERAGE_TASK, Candidate(base, (Example("double", 3, 5),)))
-    assert not verify(COVERAGE_TASK, Candidate(base + "\nraise RuntimeError\n", (Example("double", 3, 6),)))
+    assert not verify(BUG_TASK, DemoCandidate(base, (Example("is_adult", 18, True),)))
+    assert not verify(COVERAGE_TASK, DemoCandidate(base, (Example("double", 3, 5),)))
+    assert not verify(COVERAGE_TASK, DemoCandidate(base + "\nraise RuntimeError\n", (Example("double", 3, 6),)))
 
 
 @pytest.mark.parametrize("scenario,rework_limit,verdicts,terminal", [

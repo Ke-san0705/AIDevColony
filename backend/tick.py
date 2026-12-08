@@ -10,12 +10,13 @@ from backend.coordinator import Coordinator, Lease
 from backend.demo import (
     IMPLEMENTER, REVIEWER, candidate_digest, is_seeded_task, read_fixture, record, usage_payload, verify,
 )
+from backend.demo_types import DemoCandidate
 from backend.event_store import EventStore, State
 from backend.events import Event, EventDraft, EventType
 from backend.execution_control import BudgetExceeded, ExecutionControl
 from backend.mock_adapter import DEMO_MODE, MockAdapter
 from backend.policy import Operation, PolicyConfig, PolicyDenied
-from backend.provider import Candidate, ProviderAdapter, Review
+from backend.provider import Review
 from backend.state_machine import OrganizationState, TaskState
 
 
@@ -64,9 +65,9 @@ def _run_mock_task(
     base: str, *, deadline: float, lease_deadline: datetime, rework_limit: int,
     key: str, tick_id: str, run_id: str, phases: list[LoopState],
 ) -> LoopState:
-    adapter: ProviderAdapter = MockAdapter()
+    adapter = MockAdapter()
     task_id = lease.task_id
-    base_digest = candidate_digest(Candidate(base, ()))
+    base_digest = candidate_digest(DemoCandidate(base, ()))
     feedback: Review | None = None
 
     def timeout() -> float:

@@ -10,7 +10,7 @@ from time import monotonic
 import aiohttp
 from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 
-from backend.provider import Candidate, Proposal, ProviderResult, ProviderTimeout, Review, Usage
+from backend.provider import Patch, Proposal, ProviderResult, ProviderTimeout, Review, Usage
 
 GEMINI_MODELS = ("gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite")
 _API_ROOT = "https://generativelanguage.googleapis.com/v1beta"
@@ -48,6 +48,11 @@ class _Response(BaseModel, strict=True):
     usageMetadata: _UsageMetadata = Field(default_factory=_UsageMetadata)
 
 
+class _ProposedPatch(BaseModel, strict=True, extra="forbid"):
+    diff: str
+    changed_files: list[str]
+
+
 class GeminiAdapter:
     """Stateless synchronous adapter. Use from a synchronous runner.
 
@@ -69,20 +74,22 @@ class GeminiAdapter:
     def implement(
         self, agent_id: str, task_id: str, base: str, feedback: Review | None,
         *, timeout_seconds: float,
-    ) -> ProviderResult[Candidate]:
-        return self._generate_typed(
-            Candidate, "Return updated source and examples (objects with function, integer "
-            "argument, and integer or boolean expected).",
+    ) -> ProviderResult[Patch]:
+        result = self._generate_typed(
+            _ProposedPatch, "Return diff (unified diff text) and changed_files "
+            "(array of repository-relative file paths).",
             {"agent_id": agent_id, "task_id": task_id, "base": base,
              "feedback": asdict(feedback) if feedback is not None else None}, timeout_seconds,
         )
+        return ProviderResult(Patch(result.value.diff, tuple(result.value.changed_files)), result.usage)
 
     def review(
-        self, agent_id: str, task_id: str, candidate: Candidate,
+        self, agent_id: str, task_id: str, candidate: Patch,
         *, timeout_seconds: float,
     ) -> ProviderResult[Review]:
         return self._generate_typed(
-            Review, "Review the candidate. Return verdict (approved or changes_requested) "
+            Review, "Review the patch and the runner-provided test results. "
+            "Return verdict (approved or changes_requested) "
             "and a brief summary.", {
                 "agent_id": agent_id, "task_id": task_id, "candidate": asdict(candidate),
             }, timeout_seconds,
