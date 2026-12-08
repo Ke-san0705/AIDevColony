@@ -67,6 +67,21 @@
 | P3-05 CI ワークフローの用意 | #29 | 進行中 |
 | P3-06 P3 出口の証明 | #30 | 未着手 |
 
+## pytest ワークフローの設置手順（P3-05）
+
+提案ファイルは [`docs/ci/pytest.yml`](../ci/pytest.yml)。`.github/workflows/` 配下への書き込みには PAT の制約があるため、設置する場合は本人が GitHub のブラウザ画面で次の手順を実施する。
+
+1. Issue #29 の PR がマージされたら、リポジトリの `main` で `docs/ci/pytest.yml` を開き、Raw 表示から内容をコピーする。
+2. GitHub の **Code → Add file → Create new file** で、ファイル名に `.github/workflows/pytest.yml` を入力し、コピーした YAML を貼り付ける。
+3. **Commit changes…** から新しいブランチにコミットし、`main` 宛ての PR を作成する。PR の **Checks** で `pytest` の成功を確認してマージし、マージ後は **Actions** タブで `main` への push による実行を確認する。
+
+設置は P3 出口の任意項目。設置前は Python 3.12 の環境でリポジトリのルートから次を実行し、同じテスト結果を確認できる。Gemini API キーの設定は不要。
+
+```sh
+python -m pip install -r tests/requirements.txt
+python -m pytest
+```
+
 ## AC-01〜12 の状態
 
 AC-01・AC-02・AC-04 は live 実測（2026-12-09、相関 ID 6096ad71-45f0-49b7-b5b8-6ac4be6833cd）で PASS。AC-03 を含む残りは NOT_RUN（詳細と根拠は docs/progress/VALIDATION.md）。P1 の出口テストは AC の前提整備であり、AC の状態は変えない。
@@ -80,7 +95,6 @@ AC-01・AC-02・AC-04 は live 実測（2026-12-09、相関 ID 6096ad71-45f0-49b
 
 - Codex 環境「AIDevColony」は Publish 済みで新規タスクの Location として選択可能（2026-12-08 14:35 に #1 の開始で確認、14:54 に #2 の開始、15:07 に #3 の開始でも確認）
 - BACKLOG／Issue #1 本文の「§7 の21種」は設計書の記載と不一致だった（設計書 §7 は20種）。BACKLOG 側の表記は 2026-12-09 に20種へ修正済み（Issue #1 本文はクローズ済みのため履歴として残る）
-- `.github/workflows/` 配下は PAT では書けない。ワークフローが必要になった場合はブラウザ経由の設置を別途切り出す
 - Gemini API の一時的な不調（2026-12-08 15:2x、PR #9 評価時）：gemini-3.6-flash は 60 秒タイムアウトが2回連続、gemini-3.5-flash-lite は 503 Service Unavailable。gemini-3.5-flash で評価を実施し成功
 - Gemini API の一時的な不調（2026-12-08 21:0x、PR #11 再評価時）：gemini-3.6-flash は 60 秒タイムアウト、gemini-3.5-flash-lite と gemini-3.5-flash は 503 Service Unavailable。gemini-3.1-flash-lite で評価を実施し成功
 - live 実測の環境制限（2026-12-09 02:2x、P2-06）：監視側の実行環境では Gemini API への到達にプロキシ経由が必須だが、backend/gemini_adapter.py の aiohttp セッションがプロキシ環境変数を参照しないため、live-discover の初回 propose 呼び出しが ClientConnectorSSLError（WRONG_VERSION_NUMBER）で失敗。Gemini API キーのサロゲート認証自体は到達確認済み（プロキシ経由の到達テストで Google 側 503 を確認＝認証は通っている）。対応は直接到達できるローカル環境での実行、またはプロキシ参照対応のいずれかを本人の判断で決める。製品コードの不具合ではなく実行環境の制約のため、PR #24 のマージ判断には影響しない
