@@ -134,5 +134,5 @@ def test_cli_reports_missing_database(tmp_path):
     path = tmp_path / "missing.db"
     result = cli(path)
     assert result.returncode == 1
-    assert json.loads(result.stdout) == {"error": "FileNotFoundError"}
+    assert json.loads(result.stdout) == {"mode": "demo", "error": "FileNotFoundError"}
     assert not path.exists()
