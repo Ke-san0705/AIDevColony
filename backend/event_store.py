@@ -4,6 +4,7 @@ import json
 import sqlite3
 from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -37,6 +38,7 @@ class EventStore:
     def __init__(self, path: Path, reducer: Reducer) -> None:
         self._path = path
         self._reducer = reducer
+        self._batch: ContextVar[sqlite3.Connection | None] = ContextVar("event_store_batch", default=None)
         with closing(self._connect()) as db:
             if db.execute("PRAGMA journal_mode = WAL").fetchone()[0] != "wal":
                 raise RuntimeError("the event store requires a file-backed WAL database")
@@ -49,7 +51,27 @@ class EventStore:
         return db
 
     @contextmanager
+    def _atomic_write(self) -> Iterator[sqlite3.Connection]:
+        """Group synchronous store operations into one SQLite commit."""
+        with self._transaction(write=True) as db:
+            token = self._batch.set(db)
+            try:
+                yield db
+            finally:
+                self._batch.reset(token)
+
+    @contextmanager
     def _transaction(self, *, write: bool = False) -> Iterator[sqlite3.Connection]:
+        if (db := self._batch.get()) is not None:
+            db.execute("SAVEPOINT store_operation")
+            try:
+                yield db
+            except BaseException:
+                db.execute("ROLLBACK TO store_operation")
+                raise
+            finally:
+                db.execute("RELEASE store_operation")
+            return
         with closing(self._connect()) as db, db:
             db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
             yield db

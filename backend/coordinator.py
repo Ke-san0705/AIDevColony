@@ -196,6 +196,27 @@ class Coordinator:
 
         return OrganizationState(self._once(idempotency_key, ["organization", target], transition))
 
+    def _next_candidate(
+        self, db: sqlite3.Connection, states: tuple[TaskState, ...],
+    ) -> sqlite3.Row | None:
+        return db.execute(
+            """SELECT task.task_id, task.state FROM tasks AS task
+               WHERE task.project_id = ? AND task.state IN (SELECT value FROM json_each(?))
+                 AND task.lease IS NULL
+                 AND json_type(task.dependencies) = 'array'
+                 AND NOT EXISTS (
+                     SELECT 1 FROM json_each(task.dependencies) AS dependency
+                     WHERE NOT EXISTS (
+                         SELECT 1 FROM tasks AS prerequisite
+                         WHERE prerequisite.project_id = task.project_id
+                           AND prerequisite.task_id = dependency.value
+                           AND prerequisite.state = ?
+                     )
+                 )
+               ORDER BY task.task_id LIMIT 1""",
+            (self._project_id, json.dumps(states), TaskState.SUCCEEDED),
+        ).fetchone()
+
     def claim_next(
         self, agent_id: str, *, ttl: timedelta, idempotency_key: str,
     ) -> Lease | None:
@@ -212,22 +233,7 @@ class Coordinator:
                 (self._project_id, agent_id),
             ).fetchone() is None:
                 raise KeyError("unknown agent")
-            row = db.execute(
-                """SELECT task.task_id FROM tasks AS task
-                   WHERE task.project_id = ? AND task.state = ? AND task.lease IS NULL
-                     AND json_type(task.dependencies) = 'array'
-                     AND NOT EXISTS (
-                         SELECT 1 FROM json_each(task.dependencies) AS dependency
-                         WHERE NOT EXISTS (
-                             SELECT 1 FROM tasks AS prerequisite
-                             WHERE prerequisite.project_id = task.project_id
-                               AND prerequisite.task_id = dependency.value
-                               AND prerequisite.state = ?
-                         )
-                     )
-                   ORDER BY task.task_id LIMIT 1""",
-                (self._project_id, TaskState.READY, TaskState.SUCCEEDED),
-            ).fetchone()
+            row = self._next_candidate(db, (TaskState.READY,))
             if row is None:
                 return None
 
