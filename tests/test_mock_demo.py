@@ -101,12 +101,35 @@ def test_seeded_tick_lifecycle(tmp_path, scenario, rework_limit, verdicts, termi
     assert [event.payload["verdict"] for event in reviews] == verdicts
     assert len(implementation) == len(checks) == len(reviews)
     assert len({event.payload["head_digest"] for event in reviews}) == len(verdicts)
-    for change, check, review in zip(implementation, checks, reviews, strict=True):
-        assert change.agent_id == IMPLEMENTER
+    for index, (change, check, review) in enumerate(zip(implementation, checks, reviews, strict=True)):
+        assert change.agent_id == (IMPLEMENTER if index == 0 else PLANNER)
         assert review.agent_id == REVIEWER
         assert change.payload["head_digest"] == check.payload["head_digest"] == review.payload["head_digest"]
         assert check.payload["passed"] is True
         assert proposals[0].sequence < change.sequence < check.sequence < review.sequence
+
+    handoff = [event for event in events if event.source == "role_assignment"]
+    if len(verdicts) == 2:
+        assert [event.type for event in handoff] == [
+            EventType.DISCUSSION_STARTED, EventType.MESSAGE_RECORDED,
+            EventType.DECISION_MADE, EventType.AGENT_ROLE_CHANGED,
+        ]
+        discussion, recommendation, decision, change = handoff
+        assert all(event.task_id == task_id and event.run_id == reviews[0].run_id for event in handoff)
+        assert recommendation.agent_id == REVIEWER
+        assert recommendation.payload["intent"] == "PROPOSE_ROLE"
+        assert decision.payload["decision"] == "handoff"
+        assert change.agent_id == change.payload["to_agent_id"] == PLANNER
+        assert change.payload["from_agent_id"] == IMPLEMENTER
+        assert change.payload["evidence_refs"] == [checks[0].event_id, reviews[0].event_id]
+        claims = [event for event in events if event.type == EventType.TASK_CLAIMED]
+        assert [event.agent_id for event in claims] == [IMPLEMENTER, PLANNER]
+        released = next(event for event in events if event.type == EventType.TASK_STATE_CHANGED
+                        and event.payload["to"] == TaskState.RETRY_WAIT)
+        assert (proposals[0].sequence < reviews[0].sequence < released.sequence
+                < discussion.sequence < change.sequence < claims[1].sequence < implementation[1].sequence)
+    else:
+        assert not handoff
 
     integrations = [event for event in events if event.type == EventType.INTEGRATION_COMPLETED]
     states = [event.payload["to"] for event in events if event.type == EventType.TASK_STATE_CHANGED]
@@ -170,3 +193,26 @@ def test_tick_blocks_after_spending_one_rework(tmp_path, monkeypatch):
         assert db.execute("SELECT state, lease, attempts FROM tasks").fetchone()[:] == (
             TaskState.BLOCKED, None, 2,
         )
+
+
+def test_failed_verification_triggers_volunteer_handoff(tmp_path, monkeypatch):
+    def verify_rework(task_id, candidate):
+        return any(example.argument == 18 for example in candidate.examples)
+
+    monkeypatch.setattr("backend.tick.verify", verify_rework)
+    store = EventStore(tmp_path / "verification.sqlite", reduce_tick)
+    policy = load_policy()
+    seed_demo(store, policy, "bug")
+    tick(store, PROJECT, IMPLEMENTER, policy)
+
+    events = store.read(PROJECT)
+    failed = next(event for event in events if event.type == EventType.VERIFICATION_COMPLETED)
+    volunteer = next(event for event in events if event.type == EventType.MESSAGE_RECORDED)
+    change = next(event for event in events if event.type == EventType.AGENT_ROLE_CHANGED)
+    first_review = next(event for event in events if event.type == EventType.TASK_REVIEW_COMPLETED)
+    assert failed.payload["passed"] is False
+    assert volunteer.agent_id == change.agent_id == PLANNER
+    assert volunteer.payload["intent"] == "VOLUNTEER"
+    assert change.payload["evidence_refs"] == [failed.event_id]
+    assert failed.sequence < volunteer.sequence < change.sequence < first_review.sequence
+    assert first_review.payload["verdict"] == "approved"

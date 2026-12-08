@@ -14,7 +14,7 @@ from pydantic import JsonValue
 from backend.coordinator import Coordinator
 from backend.demo_types import DemoCandidate
 from backend.event_store import EventStore
-from backend.events import EventDraft, EventType
+from backend.events import Event, EventDraft, EventType
 from backend.execution_control import ExecutionControl
 from backend.mock_adapter import BUG_TASK, DEMO_MODE, DEMO_TASKS, MockAdapter
 from backend.policy import Operation, PolicyConfig, PolicyDenied
@@ -45,8 +45,8 @@ def record(
     store: EventStore, project_id: str, event_type: EventType, payload: dict[str, JsonValue],
     *, source: str = "demo", task_id: str | None = None, agent_id: str | None = None,
     run_id: str | None = None, correlation_id: str | None = None,
-) -> None:
-    store.append(EventDraft(
+) -> Event:
+    return store.append(EventDraft(
         schema_version=1, event_id=str(uuid4()), timestamp=datetime.now(UTC),
         project_id=project_id, type=event_type, mode=DEMO_MODE, source=source,
         task_id=task_id, agent_id=agent_id, run_id=run_id, correlation_id=correlation_id,

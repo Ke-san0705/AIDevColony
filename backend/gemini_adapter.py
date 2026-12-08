@@ -1,7 +1,7 @@
 """Gemini generateContent adapter for the synchronous provider boundary."""
 
 import asyncio
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 import json
 from math import isfinite
 import os
@@ -71,6 +71,10 @@ class GeminiSession:
 
     role: Role
     session_ref: str
+    assigned_role: Role | None = None
+
+    def reassign(self, role: Role) -> "GeminiSession":
+        return replace(self, assigned_role=role)
 
     @classmethod
     def open(cls, role: Role) -> "GeminiSession":
@@ -82,7 +86,7 @@ class GeminiSession:
 
     @property
     def system_instruction(self) -> str:
-        return _SYSTEM_INSTRUCTIONS[self.role]
+        return _SYSTEM_INSTRUCTIONS[self.assigned_role or self.role]
 
 
 def review_input(candidate: Patch, criteria: tuple[str, ...]) -> dict:
@@ -100,8 +104,10 @@ class GeminiAdapter:
         self._session = session
 
     def _check_role(self, role: Role, agent_id: str) -> None:
-        if self._session is not None and (role, agent_id) != (self._session.role, self._session.agent_id):
-            raise GeminiError("operation does not match the Gemini session")
+        if self._session is not None:
+            active_role = self._session.assigned_role or self._session.role
+            if (role, agent_id) != (active_role, self._session.agent_id):
+                raise GeminiError("operation does not match the Gemini session")
 
     def generate(self, prompt: str, *, timeout_seconds: float) -> ProviderResult[str]:
         return self._generate(prompt, timeout_seconds, json_output=False)
@@ -120,8 +126,10 @@ class GeminiAdapter:
         *, timeout_seconds: float, criteria: tuple[str, ...] = (),
     ) -> ProviderResult[Patch]:
         self._check_role("implementer", agent_id)
-        inputs = {"agent_id": agent_id, "task_id": task_id, "base": base,
-                  "feedback": asdict(feedback) if feedback is not None else None}
+        feedback_input = (
+            {"verdict": feedback.verdict, "summary": feedback.summary} if feedback is not None else None
+        )
+        inputs = {"agent_id": agent_id, "task_id": task_id, "base": base, "feedback": feedback_input}
         if self._session is not None:
             inputs["criteria"] = criteria
         result = self._generate_typed(
@@ -135,16 +143,22 @@ class GeminiAdapter:
     def review(
         self, agent_id: str, task_id: str, candidate: Patch,
         *, timeout_seconds: float, criteria: tuple[str, ...] = (),
+        allow_handoff: bool = False,
     ) -> ProviderResult[Review]:
         self._check_role("reviewer", agent_id)
         inputs = {"agent_id": agent_id, "task_id": task_id, "candidate": asdict(candidate)}
         if self._session is not None:
             inputs = review_input(candidate, criteria)
-        return self._generate_typed(
-            Review, "Review the patch and the runner-provided test results. "
-            "Return verdict (approved or changes_requested) "
-            "and a brief summary.", inputs, timeout_seconds,
+        instruction = (
+            "Review the patch and the runner-provided test results. "
+            "Return verdict (approved or changes_requested) and a brief summary."
         )
+        if allow_handoff:
+            instruction += (
+                " Also return recommend_planner (boolean). Set it to true only if changes "
+                "are requested and the planner should take over implementation."
+            )
+        return self._generate_typed(Review, instruction, inputs, timeout_seconds)
 
     def _generate_typed[T](
         self, result_type: type[T], instruction: str, inputs: dict, timeout_seconds: float,

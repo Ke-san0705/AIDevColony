@@ -50,6 +50,7 @@ class Patch:
 class Review:
     verdict: Literal["approved", "changes_requested"]
     summary: str
+    recommend_planner: bool = False
 
 
 @dataclass(frozen=True)
