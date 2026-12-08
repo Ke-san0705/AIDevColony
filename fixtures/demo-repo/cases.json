@@ -1,0 +1,5 @@
+[
+  ["is_adult", 17, false],
+  ["is_adult", 18, true],
+  ["is_adult", 19, true]
+]

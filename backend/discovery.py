@@ -1,0 +1,276 @@
+"""Goal-driven discovery and bounded repair of the local eligibility fixture."""
+
+import ast
+import json
+import os
+import subprocess
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from uuid import uuid4
+
+from backend.demo import BRANCH, REPOSITORY, ROOT, SOURCE_PATH, usage_payload
+from backend.event_store import EventStore
+from backend.events import EventDraft, EventType, JsonValue
+from backend.execution_control import ExecutionControl
+from backend.gemini_adapter import GEMINI_MODELS, GeminiAdapter, GeminiSession
+from backend.policy import Operation, PolicyConfig, PolicyDenied
+from backend.provider import Patch, ProviderTimeout, Review, TestReport
+from backend.state_machine import OrganizationState, TaskState
+
+PROJECT = "local-discovery"
+GOAL = "Improve correctness and test coverage of the local eligibility module."
+CASES_PATH = "fixtures/demo-repo/cases.json"
+PATHS = (SOURCE_PATH, CASES_PATH)
+# Only these two reviewed ASTs can be evaluated by the trusted fixture tests.
+SOURCE = """\
+def double(value: int) -> int:
+    return value * 2
+
+
+def is_adult(age: int) -> bool:
+    return age {comparison} 18
+"""
+SOURCES = tuple(SOURCE.format(comparison=op) for op in (">", ">="))
+SOURCE_BY_AST = {ast.dump(ast.parse(source)): source for source in SOURCES}
+BASELINE_CASES = [("is_adult", 17, False), ("is_adult", 18, True), ("is_adult", 19, True)]
+
+
+@dataclass(frozen=True)
+class Finding:
+    key: str
+    path: str
+    evidence: str
+    criterion: str
+
+
+BOUNDARY = Finding("adult-boundary", SOURCE_PATH, "is_adult(18) failed its fixture test",
+                   "Fix is_adult so it passes all existing cases, leaving double unchanged.")
+COVERAGE = Finding("double-coverage", CASES_PATH, "double has no fixture test cases",
+                   "Add at least two distinct integer inputs for double with correct expected results. "
+                   "Preserve the existing is_adult cases and do not change Python source.")
+
+
+def read_candidate(root: Path) -> tuple[str, list[tuple[str, int, int | bool]]]:
+    source = SOURCE_BY_AST[ast.dump(ast.parse((root / SOURCE_PATH).read_text()))]
+    cases = json.loads((root / CASES_PATH).read_text())
+    if not isinstance(cases, list) or len(cases) > 32:
+        raise ValueError("invalid fixture cases")
+    parsed = []
+    for case in cases:
+        if not isinstance(case, list) or len(case) != 3:
+            raise ValueError("invalid fixture case")
+        name, argument, expected = case
+        expected_type = {"double": int, "is_adult": bool}.get(name) if isinstance(name, str) else None
+        if type(argument) is not int or type(expected) is not expected_type:
+            raise ValueError("invalid fixture case values")
+        parsed.append((name, argument, expected))
+    if not all(case in parsed for case in BASELINE_CASES):
+        raise ValueError("existing cases must be preserved")
+    return source, parsed
+
+
+def failed_cases(source: str, cases: list[tuple[str, int, int | bool]]) -> list[str]:
+    namespace = {}
+    # The caller supplies canonical source from SOURCE_BY_AST, never model text.
+    exec(source, namespace)
+    return [name for name, argument, expected in cases if namespace[name](argument) != expected]
+
+
+def git(root: Path, *args: str, input_text: str | None = None) -> str:
+    result = subprocess.run(
+        ["git", "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgSign=false", *args],
+        cwd=root, input=input_text, text=True, capture_output=True, timeout=10,
+        env={
+            "PATH": os.defpath, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null",
+            "GIT_CEILING_DIRECTORIES": str(root.parent), "GIT_TERMINAL_PROMPT": "0",
+            "GIT_AUTHOR_NAME": "ADC fixture runner", "GIT_AUTHOR_EMAIL": "fixture@example.invalid",
+            "GIT_COMMITTER_NAME": "ADC fixture runner", "GIT_COMMITTER_EMAIL": "fixture@example.invalid",
+        },
+    )
+    if result.returncode:
+        raise ValueError("fixture Git operation failed")
+    return result.stdout.strip()
+
+
+def write_fixture(root: Path, source: str, cases: list[tuple[str, int, int | bool]]) -> None:
+    (root / SOURCE_PATH).parent.mkdir(parents=True, exist_ok=True)
+    (root / SOURCE_PATH).write_text(source)
+    lines = ",\n".join(f"  {json.dumps(case)}" for case in cases)
+    (root / CASES_PATH).write_text(f"[\n{lines}\n]\n")
+
+
+def apply_candidate(base: tuple[str, list], patch: Patch, finding: Finding) -> tuple[str, list]:
+    if patch.changed_files != (finding.path,) or len(patch.diff) > 16_384:
+        raise ValueError("patch must change only the finding's authorized file")
+    with TemporaryDirectory(prefix="adc-candidate-") as directory:
+        root = Path(directory)
+        write_fixture(root, *base)
+        stats = git(root, "apply", "--numstat", "-z", input_text=patch.diff)
+        if len(stats.split("\0")) != 2 or not stats.endswith(f"\t{finding.path}\0"):
+            raise ValueError("unexpected patch paths")
+        git(root, "apply", f"--include={finding.path}", input_text=patch.diff)
+        target = root / finding.path
+        if target.is_symlink() or not target.is_file():
+            raise ValueError("patch must preserve a regular fixture file")
+        return read_candidate(root)
+
+
+def run_discovery(store: EventStore, policy: PolicyConfig, evidence: Path) -> dict[str, JsonValue]:
+    """Start an isolated demo from its goal and leave its local Git history on disk."""
+    if policy.mode != "live" or policy.max_agents < 3:
+        raise PolicyDenied("discovery requires live mode and three allowed agents")
+    operation = Operation(REPOSITORY, BRANCH, "provider_call")
+    policy.authorize(PROJECT, operation, root=ROOT)
+    for tool in ("read_file", "write_file"):
+        policy.authorize(PROJECT, Operation(REPOSITORY, BRANCH, tool, PATHS), root=ROOT)
+    baseline = read_candidate(ROOT)
+
+    with store._atomic_write() as db:
+        project = db.execute(
+            "SELECT repo_ref, default_branch, goal FROM projects WHERE project_id = ?", (PROJECT,),
+        ).fetchone()
+        if project is None:
+            store.create_project(PROJECT, repo_ref=REPOSITORY, default_branch=BRANCH,
+                                 goal=GOAL, state=OrganizationState.RUNNING)
+        elif tuple(project) != (REPOSITORY, BRANCH, GOAL):
+            raise PolicyDenied("existing project does not match the discovery fixture")
+
+    evidence = evidence.resolve()
+    evidence.mkdir(mode=0o700)
+    git(evidence, "init", "--initial-branch=main", "--template=")
+    write_fixture(evidence, *baseline)
+    git(evidence, "add", "--", *PATHS)
+    git(evidence, "commit", "-m", "Snapshot discovery fixture")
+    base_sha = git(evidence, "rev-parse", "HEAD")
+    git(evidence, "switch", "--detach", base_sha)
+
+    findings = []
+    if "is_adult" in failed_cases(*baseline):
+        findings.append(BOUNDARY)
+    if not any(name == "double" for name, _, _ in baseline[1]):
+        findings.append(COVERAGE)
+
+    planner, worker, reviewer = (GeminiSession.open(role) for role in ("planner", "implementer", "reviewer"))
+    control = ExecutionControl(store, PROJECT, policy, checkout=ROOT)
+    correlation_id = str(uuid4())
+    completed: list[str] = []
+    model_count = len(GEMINI_MODELS)
+    retries = min(policy.max_rework_attempts,
+                  max(0, (policy.max_provider_calls_per_tick // model_count - 3) // 2))
+
+    for finding in findings:
+        # Each finding has its own finite tick and reservation, sharing the daily budget.
+        reservation = control.reserve(str(uuid4()), operation, provider_calls=(3 + retries * 2) * model_count)
+        run_id = reservation.reservation_id
+
+        def remaining() -> float:
+            seconds = (reservation.deadline - datetime.now(UTC)).total_seconds()
+            if seconds <= 0:
+                raise ProviderTimeout("discovery tick deadline reached")
+            return seconds
+
+        def emit(kind, payload, session=None):
+            return store.append(EventDraft(
+                schema_version=1, event_id=str(uuid4()), timestamp=datetime.now(UTC),
+                type=kind, project_id=PROJECT, agent_id=session.agent_id if session else None,
+                task_id=finding.key, run_id=run_id, correlation_id=correlation_id,
+                mode="live", source="discovery", payload=payload,
+            ))
+
+        def call(session, name, *args, **kwargs):
+            result = getattr(GeminiAdapter(session), name)(
+                session.agent_id, *args, timeout_seconds=remaining(), **kwargs,
+            )
+            emit(EventType.TOOL_COMPLETED, {
+                "operation": name, "provider": "gemini", "model": result.model,
+                "session_ref": session.session_ref, "usage": usage_payload(result.usage),
+            }, session)
+            return result.value
+
+        def verify(snapshot, sha, attempt):
+            remaining()
+            source, cases = snapshot
+            failures = failed_cases(source, cases)
+            if finding == COVERAGE and len({arg for name, arg, _ in cases if name == "double"}) < 2:
+                failures.append("missing_double_coverage")
+            emit(EventType.VERIFICATION_COMPLETED, {
+                "base_sha": base_sha, "head_sha": sha, "attempt": attempt,
+                "passed": not failures, "exit_code": int(bool(failures)), "failures": failures,
+            })
+            return not failures
+
+        try:
+            proposal = call(planner, "propose",
+                            f"{GOAL}\nObserved at {base_sha}: {finding.evidence}. "
+                            f"Produce criteria for {finding.path}. {finding.criterion}")
+            criteria = (finding.criterion, *proposal.criteria)
+            emit(EventType.TASK_PROPOSED, {
+                "goal_id": PROJECT, "dedupe_key": finding.key, "evidence_refs": [base_sha, finding.path],
+                "expected_value": finding.evidence, "acceptance_criteria": [finding.criterion],
+                "risk": "low", "estimated_cost": "unknown",
+                "dependencies": [BOUNDARY.key] if finding == COVERAGE and BOUNDARY in findings else [],
+            }, planner)
+            emit(EventType.TASK_STATE_CHANGED, {"to": TaskState.RUNNING, "base_sha": base_sha}, worker)
+            verify(baseline, base_sha, 0)
+
+            # Raw provider patches stay in disposable copies. Only canonical fixture
+            # data goes into Git and the independent review handoff.
+            feedback = None
+            for attempt in range(1, retries + 2):
+                base_file = (evidence / finding.path).read_text()
+                patch = call(worker, "implement", finding.key, base_file, feedback, criteria=(
+                    *criteria, f"The base is the full contents of {finding.path}. "
+                    f"Use that repository-relative path as the only changed file.",
+                ))
+                try:
+                    candidate = apply_candidate(baseline, patch, finding)
+                except (ValueError, KeyError, SyntaxError):
+                    feedback = Review("changes_requested", "Patch did not produce a valid fixture. "
+                                      "Use a unified diff against the supplied file and preserve its schema.")
+                    emit(EventType.VERIFICATION_COMPLETED, {
+                        "base_sha": base_sha, "attempt": attempt, "passed": False,
+                        "reason": "invalid_patch",
+                    })
+                    continue
+
+                remaining()
+                write_fixture(evidence, *candidate)
+                git(evidence, "add", "--", *PATHS)
+                git(evidence, "commit", "--allow-empty", "-m", f"{finding.key} attempt {attempt}")
+                head_sha = git(evidence, "rev-parse", "HEAD")
+                # Keep rejected attempts reachable without advancing the accepted branch.
+                git(evidence, "branch", f"attempt/{finding.key}/{attempt}", head_sha)
+                passed = verify(candidate, head_sha, attempt)
+                diff = git(evidence, "diff", "--no-ext-diff", base_sha, head_sha, "--", finding.path)
+                review = call(reviewer, "review", finding.key, Patch(
+                    diff, (finding.path,), (TestReport(("fixture-cases",), int(not passed)),),
+                ), criteria=criteria)
+                emit(EventType.TASK_REVIEW_COMPLETED, {
+                    "verdict": review.verdict, "base_sha": base_sha, "head_sha": head_sha,
+                }, reviewer)
+                if passed and review.verdict == "approved":
+                    git(evidence, "update-ref", "refs/heads/main", head_sha, base_sha)
+                    emit(EventType.TASK_STATE_CHANGED, {
+                        "to": TaskState.SUCCEEDED, "base_sha": base_sha, "head_sha": head_sha,
+                    }, worker)
+                    completed.append(finding.key)
+                    baseline, base_sha = candidate, head_sha
+                    break
+                git(evidence, "reset", "--hard", base_sha)
+                feedback = review if passed else Review(
+                    "changes_requested", "Trusted fixture verification failed. Satisfy the acceptance criteria.",
+                )
+            else:
+                emit(EventType.TASK_STATE_CHANGED, {"to": TaskState.BLOCKED, "base_sha": base_sha}, worker)
+                break
+        except (ValueError, OSError, RuntimeError, subprocess.SubprocessError):
+            emit(EventType.TASK_STATE_CHANGED, {"to": TaskState.FAILED, "base_sha": base_sha}, worker)
+            raise
+        finally:
+            control.release(run_id)
+
+    git(evidence, "switch", "main")
+    return {"mode": "live", "correlation_id": correlation_id, "completed": completed,
+            "discovered": len(findings), "head_sha": base_sha}
