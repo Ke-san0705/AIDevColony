@@ -21,7 +21,7 @@ python -m pip install -r tests/requirements.txt
 python -m pytest
 ```
 
-初期ポリシーは [backend/policy.toml](backend/policy.toml) にあり、`backend.policy.load_policy()` でバージョンごと読み込める。初期値はデモモード。P1-01 の検証に環境変数は不要で。
+初期ポリシーは [backend/policy.toml](backend/policy.toml) にあり、`backend.policy.load_policy()` でバージョンごと読み込める。初期値はデモモード。P1-01 の検証に環境変数は不要で、実行核の起動手順は後続タスクで追記する。
 
 ## 実行許可・予算・停止
 
