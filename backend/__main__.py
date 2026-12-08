@@ -3,10 +3,12 @@
 import argparse
 import json
 import sqlite3
+import subprocess
 from dataclasses import asdict
 from pathlib import Path
 
 from backend.demo import seed_demo
+from backend.discovery import run_discovery
 from backend.event_store import EventStore
 from backend.live import LIVE_MODE, run_live_sessions
 from backend.mock_adapter import DEMO_MODE, DEMO_TASKS
@@ -29,9 +31,14 @@ def main() -> int:
     live = commands.add_parser("live-sessions", help="exercise the isolated Gemini sessions")
     live.add_argument("--db", type=Path, required=True)
     live.add_argument("--policy", type=Path, required=True)
+    discover = commands.add_parser("live-discover", help="discover and repair the local demo fixture")
+    discover.add_argument("--db", type=Path, required=True)
+    discover.add_argument("--policy", type=Path, required=True)
+    discover.add_argument("--evidence", type=Path, required=True, help="new directory for the fixture Git history")
     args = parser.parse_args()
-    mode = LIVE_MODE if args.command == "live-sessions" else DEMO_MODE
+    mode = LIVE_MODE if args.command in {"live-sessions", "live-discover"} else DEMO_MODE
 
+    exit_code = 0
     try:
         if args.command == "tick" and not args.db.is_file():
             raise FileNotFoundError
@@ -41,14 +48,17 @@ def main() -> int:
             result = {"mode": DEMO_MODE, "task_id": seed_demo(store, policy, args.scenario)}
         elif args.command == "live-sessions":
             result = run_live_sessions(store, policy)
+        elif args.command == "live-discover":
+            result = run_discovery(store, policy, args.evidence)
+            exit_code = int(len(result["completed"]) != result["discovered"])
         else:
             result = asdict(tick(store, args.project, args.agent, policy))
-    except (KeyError, ValueError, OSError, sqlite3.Error, RuntimeError) as error:
+    except (KeyError, ValueError, OSError, sqlite3.Error, RuntimeError, subprocess.SubprocessError) as error:
         print(json.dumps({"mode": mode, "error": type(error).__name__}))
         return 1
 
     print(json.dumps(result))
-    return 0
+    return exit_code
 
 
 if __name__ == "__main__":

@@ -67,3 +67,26 @@ SQLite の `local-live` プロジェクトで、同じ `run_id` の `tool.comple
 `session_ref` が記録される。レビューの `input_fields` は `candidate` と
 `criteria` で、`input_sha256` はその JSON をキー順に並べて UTF-8 でエンコードした
 ダイジェスト。候補パッチの適用・テスト実行・統合は、このコマンドの対象外。
+
+### 目標からの課題発見（P2-05）
+
+ローカルのポリシーをコピーし、`mode = "live"` と
+`project_allowlist = ["local-discovery"]` を設定する。`GEMINI_API_KEY` は
+live 検証環境で注入する。
+
+```sh
+python -m backend live-discover --db discovery.db --policy /path/to/live-policy.toml \
+  --evidence ./discovery-evidence
+```
+
+コマンドは fixture の正しさとテストカバレッジの改善を目標として登録する。
+既存のテストケースを実行し、テスト対象になっていない関数を調べ、その結果から
+課題を生成する。各課題を個別の tick として処理し、失敗時はポリシーと予算の
+範囲内で修正・再評価する。fixture の実行は信頼側で定義した Python の構造と
+宣言的なケースに限定する。
+
+`--evidence` には新規ディレクトリを指定する。そこに作成するローカル Git の
+`main` には基準スナップショットと検証・レビューが両方合格したコミットが残る。
+`attempt/*` から評価した候補を、SQLite の `local-discovery` のイベントから
+課題の根拠、開始、検証結果、レビュー結果、完了とそれらに対応する SHA を確認
+できる。サマリーの `correlation_id` で同じ実行のイベントを追跡できる。
