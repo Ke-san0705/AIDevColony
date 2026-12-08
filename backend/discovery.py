@@ -30,6 +30,7 @@ PROJECT = "local-discovery"
 GOAL = "Improve correctness and test coverage of the local eligibility module."
 CASES_PATH = "fixtures/demo-repo/cases.json"
 PATHS = (SOURCE_PATH, CASES_PATH)
+TEST_TIMEOUT_SECONDS = 5
 # Only these two reviewed ASTs can be evaluated by the trusted fixture tests.
 SOURCE = """\
 def double(value: int) -> int:
@@ -78,13 +79,50 @@ def read_candidate(root: Path) -> tuple[str, list[tuple[str, int, int | bool]]]:
     return source, parsed
 
 
-def verify_worktree(root: Path, snapshot: tuple[str, list], timeout: float) -> list[str]:
-    result = subprocess.run(
-        [sys.executable, "-I", "-B", str(Path(__file__).with_name("fixture_checks.py").resolve())],
-        cwd=root, input=json.dumps(snapshot), text=True, capture_output=True,
-        env={"PATH": os.defpath}, timeout=timeout, check=True,
+def verify_worktree(
+    root: Path, snapshot: tuple[str, list], timeout: float, *, require_coverage: bool,
+) -> tuple[TestReport, list[str]]:
+    script = Path(__file__).with_name("fixture_checks.py").resolve()
+    command = (sys.executable, "-I", "-S", "-B", str(script))
+    try:
+        result = subprocess.run(
+            command, cwd=root, input=json.dumps((*snapshot, require_coverage)),
+            text=True, capture_output=True, env={"PATH": os.defpath},
+            timeout=min(timeout, TEST_TIMEOUT_SECONDS), close_fds=True,
+        )
+    except subprocess.TimeoutExpired:
+        return TestReport(command, 124), ["test_timeout"]
+    except OSError:
+        return TestReport(command, 125), ["test_launch_failed"]
+    if result.returncode not in (0, 1):
+        return TestReport(command, result.returncode), ["test_runner_failed"]
+    try:
+        failures = json.loads(result.stdout)
+    except ValueError:
+        return TestReport(command, 125), ["test_runner_failed"]
+    return TestReport(command, result.returncode), failures
+
+
+def integration_allowed(
+    verification: Event, review: Event, *, run_id: str, task_id: str,
+    base_sha: str, head_sha: str, attempt: int, implementer_session: str, reviewer_session: str,
+) -> bool:
+    return (
+        verification.type == EventType.VERIFICATION_COMPLETED
+        and verification.payload.get("passed") is True
+        and verification.payload.get("test_sha") == head_sha
+        and review.type == EventType.TASK_REVIEW_COMPLETED
+        and review.payload.get("verdict") == "approved"
+        and review.payload.get("session_ref") == reviewer_session
+        and reviewer_session != implementer_session
+        and all(
+            event.run_id == run_id and event.task_id == task_id
+            and event.payload.get("base_sha") == base_sha
+            and event.payload.get("head_sha") == head_sha
+            and event.payload.get("attempt") == attempt
+            for event in (verification, review)
+        )
     )
-    return json.loads(result.stdout)
 
 
 def git(root: Path, *args: str, input_text: str | None = None) -> str:
@@ -249,17 +287,31 @@ def run_discovery(store: EventStore, policy: PolicyConfig, evidence: Path) -> di
             }, session)
             return result.value
 
-        def verify(snapshot, sha, attempt, *, root=None):
-            timeout = remaining()
-            _, cases = snapshot
-            failures = (failed_cases(*snapshot) if root is None
-                        else verify_worktree(root, snapshot, timeout))
-            if finding == COVERAGE and len({arg for name, arg, _ in cases if name == "double"}) < 2:
-                failures.append("missing_double_coverage")
-            return emit(EventType.VERIFICATION_COMPLETED, {
-                "base_sha": base_sha, "head_sha": sha, "attempt": attempt,
-                "passed": not failures, "exit_code": int(bool(failures)), "failures": failures,
+        def verify(root: Path, attempt: int) -> tuple[Event, TestReport]:
+            tested_sha = git(root, "rev-parse", "HEAD")
+            if git(root, "status", "--porcelain"):
+                raise ValueError("verification requires a clean fixture checkout")
+            snapshot = read_candidate(root)
+            report, failures = verify_worktree(
+                root, snapshot, remaining(), require_coverage=finding == COVERAGE,
+            )
+            if git(root, "rev-parse", "HEAD") != tested_sha or git(root, "status", "--porcelain"):
+                report = TestReport(report.command, 125)
+                failures = ["test_checkout_changed"]
+            event = emit(EventType.VERIFICATION_COMPLETED, {
+                "base_sha": base_sha, "head_sha": tested_sha, "test_sha": tested_sha,
+                "attempt": attempt, "passed": report.exit_code == 0,
+                "exit_code": report.exit_code, "failures": failures,
+                "test_report": {"command": list(report.command), "exit_code": report.exit_code},
             })
+            return event, report
+
+        def rework(attempt: int) -> None:
+            if attempt <= retries:
+                emit(EventType.TASK_STATE_CHANGED, {
+                    "to": TaskState.RETRY_WAIT, "phase": "REWORK",
+                    "base_sha": base_sha, "attempt": attempt,
+                }, worker)
 
         try:
             recover_candidates(pool, emit)
@@ -274,13 +326,18 @@ def run_discovery(store: EventStore, policy: PolicyConfig, evidence: Path) -> di
                 "dependencies": [BOUNDARY.key] if finding == COVERAGE and BOUNDARY in findings else [],
             }, planner)
             emit(EventType.TASK_STATE_CHANGED, {"to": TaskState.RUNNING, "base_sha": base_sha}, worker)
-            verify(baseline, base_sha, 0)
+            with candidate_worktree(pool, evidence, base_sha, emit) as root:
+                verify(root, 0)
             outcome = TaskState.BLOCKED
 
             # Raw provider patches stay in disposable worktrees. Only canonical fixture
             # data goes into Git and the independent review handoff.
             feedback = None
             for attempt in range(1, retries + 2):
+                if attempt > 1:
+                    emit(EventType.TASK_STATE_CHANGED, {
+                        "to": TaskState.RUNNING, "base_sha": base_sha, "attempt": attempt,
+                    }, worker)
                 base_file = (evidence / finding.path).read_text()
                 patch = call(worker, "implement", finding.key, base_file, feedback, criteria=(
                     *criteria, f"The base is the full contents of {finding.path}. "
@@ -296,21 +353,21 @@ def run_discovery(store: EventStore, policy: PolicyConfig, evidence: Path) -> di
                             "base_sha": base_sha, "attempt": attempt, "passed": False,
                             "reason": "invalid_patch",
                         })
+                        rework(attempt)
                         continue
 
                     remaining()
-                    write_fixture(evidence, *candidate)
-                    git(evidence, "add", "--", *PATHS)
-                    git(evidence, "commit", "--allow-empty", "-m", f"{finding.key} attempt {attempt}")
-                    head_sha = git(evidence, "rev-parse", "HEAD")
+                    write_fixture(root, *candidate)
+                    git(root, "add", "--", *PATHS)
+                    git(root, "commit", "--allow-empty", "-m", f"{finding.key} attempt {attempt}")
+                    head_sha = git(root, "rev-parse", "HEAD")
                     # Keep rejected attempts reachable without advancing the accepted branch.
-                    git(evidence, "branch", f"attempt/{finding.key}/{attempt}", head_sha)
-                    verification = verify(candidate, head_sha, attempt, root=root)
-                passed = verification.payload["passed"]
+                    git(evidence, "fetch", "--no-tags", "--", str(root),
+                        f"{head_sha}:refs/heads/attempt/{finding.key}/{attempt}")
+                    verification, report = verify(root, attempt)
+                passed = report.exit_code == 0
                 diff = git(evidence, "diff", "--no-ext-diff", base_sha, head_sha, "--", finding.path)
-                reviewed_patch = Patch(
-                    diff, (finding.path,), (TestReport(("fixture-cases",), int(not passed)),),
-                )
+                reviewed_patch = Patch(diff, (finding.path,), (report,))
                 review_fields = review_input(reviewed_patch, criteria)
                 review_evidence = {
                     "input_fields": list(review_fields),
@@ -327,9 +384,13 @@ def run_discovery(store: EventStore, policy: PolicyConfig, evidence: Path) -> di
                 )
                 review_event = emit(EventType.TASK_REVIEW_COMPLETED, {
                     "verdict": review.verdict, "base_sha": base_sha, "head_sha": head_sha,
-                    "attempt": attempt, **review_evidence,
+                    "attempt": attempt, "session_ref": reviewer.session_ref, **review_evidence,
                 }, reviewer)
-                accepted = passed and review.verdict == "approved"
+                accepted = integration_allowed(
+                    verification, review_event, run_id=run_id, task_id=finding.key,
+                    base_sha=base_sha, head_sha=head_sha, attempt=attempt,
+                    implementer_session=worker.session_ref, reviewer_session=reviewer.session_ref,
+                )
                 if accepted:
                     remaining()
                     git(evidence, "update-ref", "refs/heads/main", head_sha, base_sha)
@@ -339,17 +400,18 @@ def run_discovery(store: EventStore, policy: PolicyConfig, evidence: Path) -> di
                     "evidence_refs": [verification.event_id, review_event.event_id],
                 })
                 if accepted:
+                    git(evidence, "reset", "--hard", head_sha)
                     outcome = TaskState.SUCCEEDED
                     completed.append(finding.key)
-                    baseline, base_sha = candidate, head_sha
+                    base_sha = head_sha
                     break
-                git(evidence, "reset", "--hard", base_sha)
                 if can_handoff and review.verdict == "changes_requested" and review.recommend_planner:
                     record_handoff(
                         store, (verification, review_event), previous=worker.agent_id,
                         successor=planner.agent_id, nominator=reviewer.agent_id,
                     )
                     worker = planner.reassign("implementer")
+                rework(attempt)
                 feedback = review if passed else Review(
                     "changes_requested", "Trusted fixture verification failed. Satisfy the acceptance criteria.",
                 )

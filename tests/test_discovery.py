@@ -2,6 +2,7 @@ import difflib
 import json
 import os
 import sqlite3
+from pathlib import Path
 
 import pytest
 
@@ -72,20 +73,20 @@ def test_goal_discovers_repairs_and_keeps_git_evidence(tmp_path, live_policy, mo
     db = tmp_path / "run.db"
     evidence = tmp_path / "evidence"
     store = EventStore(db, reduce_tick)
-    read_candidate = discovery.read_candidate
+    verify_worktree = discovery.verify_worktree
     worktrees = []
 
-    def observe_candidate(root):
-        if root != discovery.ROOT:
-            assert (root / ".git").is_dir()
-            assert discovery.git(root, "rev-parse", "--show-toplevel") == str(root)
-            worktrees.append(root)
-        return read_candidate(root)
+    def observe_test(root, snapshot, timeout, *, require_coverage):
+        assert (root / ".git").is_dir()
+        assert discovery.git(root, "rev-parse", "--show-toplevel") == str(root)
+        assert not discovery.git(root, "status", "--porcelain")
+        worktrees.append((root, discovery.git(root, "rev-parse", "HEAD")))
+        return verify_worktree(root, snapshot, timeout, require_coverage=require_coverage)
 
-    monkeypatch.setattr(discovery, "read_candidate", observe_candidate)
+    monkeypatch.setattr(discovery, "verify_worktree", observe_test)
     result = discovery.run_discovery(store, live_policy, evidence)
-    assert len(worktrees) == 3
-    assert all(not root.exists() for root in worktrees)
+    assert len(worktrees) == 5
+    assert all(not root.exists() for root, _ in worktrees)
     assert discovery.git(evidence, "worktree", "list", "--porcelain").count("worktree ") == 1
     assert result["discovered"] == 2
     assert result["completed"] == ["adult-boundary", "double-coverage"]
@@ -94,13 +95,17 @@ def test_goal_discovers_repairs_and_keeps_git_evidence(tmp_path, live_policy, mo
     events = events_for(db, result["correlation_id"])
     states = [(task, payload["to"]) for kind, task, payload in events if kind == "task.state.changed"]
     assert states == [
+        ("adult-boundary", "RUNNING"), ("adult-boundary", "RETRY_WAIT"),
         ("adult-boundary", "RUNNING"), ("adult-boundary", "SUCCEEDED"),
         ("double-coverage", "RUNNING"), ("double-coverage", "SUCCEEDED"),
     ]
     boundary = [payload for kind, task, payload in events
                 if kind == "verification.completed" and task == "adult-boundary"]
     assert [event["exit_code"] for event in boundary] == [1, 1, 0]
+    assert [event["test_sha"] for event in boundary] == [sha for _, sha in worktrees[:3]]
     for event in boundary:
+        assert event["test_report"]["exit_code"] == event["exit_code"]
+        assert Path(event["test_report"]["command"][-1]).name == "fixture_checks.py"
         assert discovery.git(evidence, "cat-file", "-t", event["head_sha"]) == "commit"
     assert boundary[0]["head_sha"] == discovery.git(evidence, "rev-parse", "main~2")
     assert boundary[1]["head_sha"] == discovery.git(evidence, "rev-parse", "attempt/adult-boundary/1")
@@ -214,7 +219,7 @@ def test_cleanup_failure_is_recorded_and_retried_at_next_tick(tmp_path, live_pol
         "operation": "worktree_cleanup", "status": "failed",
         "worktree_id": attempts[0].name, "recovery": False,
     })]
-    assert attempts[0] == attempts[2]
+    assert attempts.count(attempts[0]) == 2
     assert all(not root.exists() for root in attempts)
 
 
@@ -234,7 +239,100 @@ def test_reviewer_recommendation_changes_the_next_implementation_agent(tmp_path,
     discovery.run_discovery(store, live_policy, tmp_path / "evidence")
     events = store.read(discovery.PROJECT)
     handoff = next(event for event in events if event.type == "agent.role.changed")
-    followup = next(event for event in events if event.sequence > handoff.sequence)
+    followup = next(event for event in events if event.sequence > handoff.sequence
+                    and event.payload.get("operation") == "implement")
     assert followup.payload["operation"] == "implement"
     assert followup.agent_id == handoff.payload["to_agent_id"] == "live-planner"
     assert followup.run_id == handoff.run_id
+
+
+def test_verification_child_has_minimal_environment_and_no_sockets(tmp_path, monkeypatch):
+    monkeypatch.setenv("ADC_TEST_SENTINEL", "parent-only")
+    source = f"""
+import errno
+import os
+import socket
+
+def probe(_):
+    # Python may add LC_CTYPE during locale coercion.
+    assert set(os.environ) <= {{"PATH", "LC_CTYPE"}}
+    assert os.environ["PATH"] == {os.defpath!r}
+    assert os.getcwd() == {str(tmp_path)!r}
+    for family in (socket.AF_INET, socket.AF_INET6, socket.AF_UNIX):
+        try:
+            socket.socket(family)
+        except PermissionError as exc:
+            assert exc.errno == errno.EPERM
+        else:
+            return False
+    return True
+"""
+    report, failures = discovery.verify_worktree(
+        tmp_path, (source, [("probe", 0, True)]), 2, require_coverage=False,
+    )
+    assert report.exit_code == 0
+    assert failures == []
+
+
+def test_verification_timeout_yields_a_failed_report(tmp_path):
+    report, failures = discovery.verify_worktree(
+        tmp_path, ("while True: pass", []), 0.1, require_coverage=False,
+    )
+    assert report.exit_code == 124
+    assert failures == ["test_timeout"]
+
+
+def test_passing_tests_without_review_approval_do_not_advance_main(tmp_path, live_policy, monkeypatch):
+    class RejectingGemini(ScriptedGemini):
+        def implement(self, agent, task, base, feedback, *, criteria, timeout_seconds):
+            return self.result(patch_for(discovery.SOURCE_PATH, base, base.replace("age > 18", "age >= 18")))
+
+        def review(self, agent, task, candidate, *, criteria, timeout_seconds, allow_handoff=False):
+            assert candidate.test_results[0].exit_code == 0
+            return self.result(Review("changes_requested", "Needs further review."))
+
+    monkeypatch.setattr(discovery, "GeminiAdapter", RejectingGemini)
+    store = EventStore(tmp_path / "run.db", reduce_tick)
+    evidence = tmp_path / "evidence"
+    result = discovery.run_discovery(store, live_policy, evidence)
+    assert result["completed"] == []
+    assert discovery.git(evidence, "rev-list", "--count", "main") == "1"
+    events = store.read(discovery.PROJECT)
+    assert [event.payload["decision"] for event in events if event.type == "integration.completed"] == [
+        "rejected", "rejected",
+    ]
+    assert [event.payload["to"] for event in events if event.type == "task.state.changed"] == [
+        "RUNNING", "RETRY_WAIT", "RUNNING", "BLOCKED",
+    ]
+
+
+def test_changed_sha_invalidates_each_gate_independently(tmp_path, live_policy, monkeypatch):
+    monkeypatch.setattr(discovery, "GeminiAdapter", ScriptedGemini)
+    store = EventStore(tmp_path / "run.db", reduce_tick)
+    discovery.run_discovery(store, live_policy, tmp_path / "evidence")
+    events = store.read(discovery.PROJECT)
+    first, repaired = [event for event in events
+                       if event.type == "integration.completed" and event.task_id == discovery.BOUNDARY.key]
+    by_id = {event.event_id: event for event in events}
+    old_test, old_review = [by_id[ref] for ref in first.payload["evidence_refs"]]
+    new_test, new_review = [by_id[ref] for ref in repaired.payload["evidence_refs"]]
+    assert old_test.payload["test_sha"] != new_test.payload["test_sha"]
+    assert old_review.payload["head_sha"] != new_review.payload["head_sha"]
+    gate = dict(
+        run_id=repaired.run_id, task_id=repaired.task_id, base_sha=repaired.payload["base_sha"],
+        head_sha=repaired.payload["head_sha"], attempt=repaired.payload["attempt"],
+        implementer_session="independent-worker", reviewer_session=new_review.payload["session_ref"],
+    )
+    # Give the old evidence passing verdicts and the current attempt number
+    # to isolate the SHA check from the verdict and attempt checks.
+    stale_test = old_test.model_copy(update={"payload": {
+        **old_test.payload, "passed": True, "attempt": gate["attempt"],
+    }})
+    stale_review = old_review.model_copy(update={"payload": {
+        **old_review.payload, "attempt": gate["attempt"],
+    }})
+    assert not discovery.integration_allowed(stale_test, new_review, **gate)
+    assert not discovery.integration_allowed(new_test, stale_review, **gate)
+    assert discovery.integration_allowed(new_test, new_review, **gate)
+    gate["implementer_session"] = gate["reviewer_session"]
+    assert not discovery.integration_allowed(new_test, new_review, **gate)
