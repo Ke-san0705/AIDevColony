@@ -1,6 +1,7 @@
 """Exercise the Gemini adapter against scripted HTTP responses on loopback."""
 
 from dataclasses import replace
+from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import logging
@@ -17,6 +18,8 @@ from backend.demo import usage_payload
 from backend.event_store import EventStore
 from backend.events import EventDraft, EventType
 from backend.gemini_adapter import GEMINI_MODELS, GeminiAdapter, GeminiError, GeminiRateLimit
+from backend.live import GOAL, PROJECT, run_live_sessions
+from backend.policy import PolicyConfig, load_policy
 from backend.provider import Patch, Proposal, ProviderAdapter, ProviderTimeout, Review, Usage
 from backend.provider import TestReport as PatchTestReport
 
@@ -254,3 +257,60 @@ def test_invalid_typed_result_has_no_raw_validation_context(http):
     with pytest.raises(GeminiError, match="invalid operation result") as failure:
         GeminiAdapter().review("reviewer", "t1", Patch("", ()), timeout_seconds=2)
     assert failure.value.__context__ is None
+
+
+def test_live_sessions_isolate_review_and_record_successful_models(http, tmp_path):
+    replies, requests = http
+    criteria = ["Age 18 is eligible"]
+    diff = "--- a/eligibility.py\n+++ b/eligibility.py\n@@ -1 +1 @@\n-> 18\n+>= 18\n"
+    changed_files = ["eligibility.py"]
+    thought = "private implementer thought"
+    replies.put((200, response(json.dumps({
+        "task_id": "fix-age", "dedupe_key": "age", "criteria": criteria,
+    })), None))
+    replies.put((503, {}, None))
+    implementation = response(json.dumps({"diff": diff, "changed_files": changed_files}))
+    implementation["candidates"][0]["content"]["parts"].insert(0, {"text": thought, "thought": True})
+    replies.put((200, implementation, None))
+    replies.put((200, response(json.dumps({
+        "verdict": "approved", "summary": "Criteria met",
+    })), None))
+
+    config = load_policy().model_dump()
+    config.update(mode="live", project_allowlist=(PROJECT,))
+    policy = PolicyConfig.model_validate(config)
+    store = EventStore(tmp_path / "live.db", lambda state, event: state)
+    summary = run_live_sessions(store, policy)
+    assert summary["mode"] == "live"
+    assert summary["verdict"] == "approved"
+
+    completed = [event for event in store.read(PROJECT) if event.type == EventType.TOOL_COMPLETED]
+    assert [event.agent_id for event in completed] == ["live-planner", "live-implementer", "live-reviewer"]
+    assert [event.payload["operation"] for event in completed] == ["propose", "implement", "review"]
+    assert [event.payload["model"] for event in completed] == [
+        GEMINI_MODELS[0], GEMINI_MODELS[1], GEMINI_MODELS[0],
+    ]
+    assert len({event.payload["session_ref"] for event in completed}) == 3
+    assert all(event.payload["provider"] == "gemini" and event.mode == "live"
+               and event.run_id == summary["run_id"] for event in completed)
+
+    planner, implementer, retry, reviewer = [body for _, _, body in requests]
+    assert implementer == retry
+    assert len({body["systemInstruction"]["parts"][0]["text"]
+                for body in (planner, implementer, reviewer)}) == 3
+    assert len(reviewer["contents"]) == 1
+    assert reviewer["contents"][0]["role"] == "user"
+    review_text = reviewer["contents"][0]["parts"][0]["text"]
+    handoff = json.loads(review_text.splitlines()[-1])
+    assert handoff == {
+        "candidate": {"diff": diff, "changed_files": changed_files, "test_results": []},
+        "criteria": criteria,
+    }
+    evidence = completed[-1].payload
+    assert evidence["input_fields"] == ["candidate", "criteria"]
+    assert evidence["input_sha256"] == sha256(
+        json.dumps(handoff, ensure_ascii=False, sort_keys=True).encode("utf-8")
+    ).hexdigest()
+    audit = "".join(event.model_dump_json() for event in store.read(PROJECT))
+    assert all(value not in audit for value in (GOAL, diff, thought, FAKE_KEY, "Criteria met"))
+    assert thought not in json.dumps(reviewer)

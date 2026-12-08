@@ -47,3 +47,23 @@ python -m backend tick --db ./demo.db --project local-demo --agent demo-implemen
 ## 開発方式
 
 GAD（Muse＝管理、Codex＝実装、Gemini＝独立レビュー、GitHub Actions＝検証）で開発する。ADC 本体は本リポジトリ内に分離して実装し、既存 GAD の資産は変更しない。
+
+### Gemini セッション分離の検証（P2-03）
+
+ローカルで `backend/policy.toml` をコピーし、`mode = "live"` と
+`project_allowlist = ["local-live"]` を設定する。Gemini API の認証情報は実行環境の
+`GEMINI_API_KEY` から読み込む。
+
+```bash
+python -m backend live-sessions --db live-sessions.db --policy /path/to/live-policy.toml
+```
+
+固定のローカル fixture を使い、提案・パッチ生成・レビューを一度ずつ実行する。
+各ロールは、専用の system instruction を持つ履歴なしの Gemini
+`generateContent` コンテキストで動作する。`session_ref` はアプリ側で発行する。
+
+SQLite の `local-live` プロジェクトで、同じ `run_id` の `tool.completed`
+イベントを確認する。各イベントには個体 ID、provider、応答を得たモデル、
+`session_ref` が記録される。レビューの `input_fields` は `candidate` と
+`criteria` で、`input_sha256` はその JSON をキー順に並べて UTF-8 でエンコードした
+ダイジェスト。候補パッチの適用・テスト実行・統合は、このコマンドの対象外。

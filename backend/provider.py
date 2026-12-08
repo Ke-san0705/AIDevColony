@@ -56,6 +56,7 @@ class Review:
 class ProviderResult[T]:
     value: T
     usage: Usage
+    model: str | None = None
 
 
 class ProviderAdapter(Protocol):
