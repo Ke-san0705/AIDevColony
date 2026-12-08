@@ -1,0 +1,16 @@
+policy_version = 1
+mode = "demo"
+project_allowlist = ["local-demo"]
+auto_integrate = "demo-integration-only"
+max_agents = 5
+max_concurrent_runs = 2
+max_discussion_rounds = 4
+max_rework_attempts = 3
+max_tasks_per_tick = 2
+max_tick_seconds = 900
+max_provider_calls_per_tick = 20
+max_daily_provider_calls = 100
+max_daily_cost_usd = 0
+external_network = "deny-by-default"
+allow_production_deploy = false
+allow_policy_self_modify = false
