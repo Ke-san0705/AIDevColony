@@ -1,1 +1,4 @@
 pydantic>=2.11,<3
+aiohttp>=3.12,<4
+# Keep DNS resolution cancellable under the adapter's request deadline.
+aiodns>=3.2,<5
