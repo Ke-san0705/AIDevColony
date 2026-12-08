@@ -13,6 +13,7 @@ from pydantic import JsonValue, TypeAdapter
 
 from backend.event_store import EventStore
 from backend.events import EventDraft, EventMode, EventType, NonBlank
+from backend.execution_control import ExecutionStopped
 from backend.state_machine import (
     LEASED_TASK_STATES,
     InvalidTransition,
@@ -77,10 +78,14 @@ class Coordinator:
         key: str,
         request: list[JsonValue],
         operation: Callable[[sqlite3.Connection], Result],
+        *,
+        requires_running: bool = False,
     ) -> Result:
         key = _IDENTIFIER.validate_python(key)
         digest = sha256(json.dumps(request, allow_nan=False).encode()).hexdigest()
         with self._store._transaction(write=True) as db:
+            if requires_running and self._organization_state(db) != OrganizationState.RUNNING:
+                raise ExecutionStopped("project is not running")
             previous = db.execute(
                 """SELECT request_digest, result FROM coordinator_operations
                    WHERE project_id = ? AND idempotency_key = ?""",
@@ -180,6 +185,7 @@ class Coordinator:
             )
             event_type = {
                 OrganizationState.PAUSED: EventType.SYSTEM_PAUSED,
+                OrganizationState.STOPPING: EventType.SYSTEM_PAUSED,
                 OrganizationState.DEGRADED: EventType.SYSTEM_DEGRADED,
             }.get(target)
             if target == OrganizationState.RUNNING and current != OrganizationState.IDLE:
@@ -317,6 +323,7 @@ class Coordinator:
 
         return TaskState(self._once(
             idempotency_key, ["task", task_id, target, agent_id, fencing_token], transition,
+            requires_running=target == TaskState.RUNNING,
         ))
 
     def recover_expired(self) -> list[str]:

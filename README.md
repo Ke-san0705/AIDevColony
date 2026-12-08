@@ -23,6 +23,14 @@ python -m pytest
 
 初期ポリシーは [backend/policy.toml](backend/policy.toml) にあり、`backend.policy.load_policy()` でバージョンごと読み込める。初期値はデモモード。P1-01 の検証に環境変数は不要で、実行核の起動手順は後続タスクで追記する。
 
+## 実行許可・予算・停止
+
+信頼側の実行コードは、実行前に `ExecutionControl.reserve()` に tick ID と実際の操作を渡す。tick ID は同じ tick 内の全ワーカーで共有する。ファイル操作には信頼側で選んだ隔離チェックアウトと、操作対象の全パスを指定する。既定の許可範囲はプロジェクト `local-demo`、リポジトリ `local/demo`、ブランチ `main`、パス `fixtures/demo-repo/`。ツールの許可リストはファイルの読み書きと provider 呼び出しを対象とする。実行側は、許可を得た対象へのアクセスを実際の操作時にも強制する。
+
+予約時に同時実行枠、tick 内のタスク数、tick 内および UTC 日単位の provider 呼び出し数を計上する。信頼側は予約した回数と返された tick の期限内で処理し、終了を確認してから `release()` で同時実行枠を解放する。異常終了後の予約も保存されるため、処理の終了を確認した上で解放する。呼び出し回数とタスク数は解放後も計上され、費用は `unknown` と記録される。
+
+運用操作は信頼側の `Coordinator.transition_organization()` で一時停止を `PAUSING → PAUSED`、緊急停止を `STOPPING → STOPPED` と進める。中間状態に入った時点で新規の取得・起動・予約を拒否する。再起動後も状態は SQLite に保持され、明示的に `RUNNING` へ遷移したときに受付を再開する。実行プロセスの終了と回収は、プロセスを所有する実行側が担う。
+
 ## 開発方式
 
 GAD（Muse＝管理、Codex＝実装、Gemini＝独立レビュー、GitHub Actions＝検証）で開発する。ADC 本体は本リポジトリ内に分離して実装し、既存 GAD の資産は変更しない。

@@ -14,3 +14,7 @@ max_daily_cost_usd = 0
 external_network = "deny-by-default"
 allow_production_deploy = false
 allow_policy_self_modify = false
+repository_allowlist = ["local/demo"]
+branch_allowlist = ["main"]
+path_allowlist = ["fixtures/demo-repo"]
+tool_allowlist = ["read_file", "write_file", "provider_call"]
