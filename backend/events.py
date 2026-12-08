@@ -59,12 +59,13 @@ _CREDENTIAL_MARKER = re.compile(
 )
 
 
-class Event(BaseModel):
+class EventDraft(BaseModel):
+    """Event fields supplied by the producer before the store assigns a sequence."""
+
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
 
     schema_version: Literal[1]
     event_id: NonBlank
-    sequence: Annotated[int, Field(strict=True, ge=1)]
     timestamp: AwareDatetime
     type: EventType
     project_id: NonBlank
@@ -119,3 +120,7 @@ class Event(BaseModel):
         if size > MAX_PAYLOAD_BYTES:
             raise ValueError("payload exceeds 16 KiB")
         return payload
+
+
+class Event(EventDraft):
+    sequence: Annotated[int, Field(strict=True, ge=1)]
