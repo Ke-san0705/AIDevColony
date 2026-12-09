@@ -598,3 +598,16 @@ env -u GEMINI_API_KEY ADC_TEST_ROOTLESS_DOCKER=1 python -m pytest -q \
 
 全体 479 件成功（Starlette の非推奨警告 1 件）。実コンテナを有効にした対象試験は
 42 件成功。Gemini API は使用していない。
+
+## P7-04 の判定根拠（Issue #75）
+
+**AC-07・AC-11・AC-12 は NOT_RUN のまま。** 2026-12-09 21:25 JST に監視側で
+`.github/workflows/tick.yml` の設置状態を GitHub API で確認したところ
+`GET /repos/Ke-san0705/AIDevColony/contents/.github/workflows/tick.yml` が
+404 Not Found で、tick ワークフローは未設置だった（`.github/workflows/` には
+`pytest.yml` のみ）。P7-04 の受入条件どおり「設置待ち」をここに記録し、
+対象 AC は NOT_RUN のまま Issue #75 を閉じる。実 Actions の別 job による証拠
+（sequence の単調進行、停止の維持と明示再開、待機からの再開）は未取得。
+tick ワークフローの設置は本人のブラウザ経由で `docs/ci/tick.yml` を
+`.github/workflows/` へ置く手順（`docs/ci/tick.md`）のままで、設置後に P7-04
+を再開する場合は Issue を開き直して証拠を取ること。
