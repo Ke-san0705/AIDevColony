@@ -14,7 +14,7 @@ from backend.events import Event, EventDraft, NonBlank
 
 _SCHEMA = Path(__file__).with_name("schema.sql")
 _PROJECT_ID = TypeAdapter(NonBlank, config={"hide_input_in_errors": True})
-_MAX_SEQUENCE = 2**63 - 1
+MAX_SEQUENCE = 2**63 - 1
 
 type State = dict[str, JsonValue]
 type Reducer = Callable[[State, Event], State]
@@ -35,10 +35,13 @@ class EventStore:
     derived from approved event data and keep the reducer free of side effects.
     """
 
-    def __init__(self, path: Path, reducer: Reducer) -> None:
+    def __init__(self, path: Path, reducer: Reducer, *, read_only: bool = False) -> None:
         self._path = path
         self._reducer = reducer
         self._batch: ContextVar[sqlite3.Connection | None] = ContextVar("event_store_batch", default=None)
+        self._read_only = read_only
+        if read_only:
+            return
         with closing(self._connect()) as db:
             if db.execute("PRAGMA journal_mode = WAL").fetchone()[0] != "wal":
                 raise RuntimeError("the event store requires a file-backed WAL database")
@@ -49,7 +52,13 @@ class EventStore:
         return self._path
 
     def _connect(self) -> sqlite3.Connection:
-        db = sqlite3.connect(self._path, timeout=10, isolation_level=None)
+        if self._read_only:
+            db = sqlite3.connect(
+                f"{self._path.resolve().as_uri()}?mode=ro",
+                uri=True, timeout=1, isolation_level=None,
+            )
+        else:
+            db = sqlite3.connect(self._path, timeout=10, isolation_level=None)
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA foreign_keys = ON")
         return db
@@ -125,24 +134,33 @@ class EventStore:
         )
         return event
 
-    def read(self, project_id: str, *, after: int = 0) -> list[Event]:
-        """Read events strictly after the project cursor, in sequence order."""
-        if type(after) is not int or not 0 <= after <= _MAX_SEQUENCE:
+    def read(self, project_id: str, *, after: int = 0, limit: int = -1) -> list[Event]:
+        """Read events strictly after the project cursor, in sequence order.
+
+        A limit of -1 reads the full remainder of the stream.
+        """
+        if type(after) is not int or not 0 <= after <= MAX_SEQUENCE:
             raise ValueError("after must be a nonnegative SQLite integer")
         project_id = _PROJECT_ID.validate_python(project_id)
         with self._transaction() as db:
-            return list(self._events(db, project_id, after))
+            return list(self._events(db, project_id, after, limit=limit))
 
     @staticmethod
-    def _events(db: sqlite3.Connection, project_id: str, after: int) -> Iterator[Event]:
+    def _events(
+        db: sqlite3.Connection, project_id: str, after: int, *, limit: int = -1,
+    ) -> Iterator[Event]:
         rows = db.execute(
-            "SELECT * FROM events WHERE project_id = ? AND sequence > ? ORDER BY sequence",
-            (project_id, after),
+            "SELECT * FROM events WHERE project_id = ? AND sequence > ? ORDER BY sequence LIMIT ?",
+            (project_id, after, limit),
         )
         for row in rows:
-            data = dict(row)
-            data["payload"] = json.loads(data["payload"])
-            yield Event.model_validate(data)
+            yield EventStore._decode_event(row)
+
+    @staticmethod
+    def _decode_event(row: sqlite3.Row) -> Event:
+        data = dict(row)
+        data["payload"] = json.loads(data["payload"])
+        return Event.model_validate(data)
 
     def _replay(
         self, db: sqlite3.Connection, project_id: str, *, from_checkpoint: bool

@@ -1,0 +1,665 @@
+# AI Dev Colony 読み取り API v1
+
+```sh
+python -m pip install -r backend/requirements.txt
+python -m backend seed-demo --db demo.db
+python -m backend serve --db demo.db --port 8765
+```
+
+サーバーは `127.0.0.1` にバインドする。起動中の OpenAPI 3.1 は
+`/openapi.json`、対話型ドキュメントは `/docs` で参照できる。
+
+| GET | 応答 |
+| --- | --- |
+| `/api/projects` | プロジェクト一覧。ID 順 |
+| `/api/projects/{id}/snapshot` | `project_id`、`sequence`、既存チェックポイントと後続イベントから復元した `state` |
+| `/api/projects/{id}/events?after=0` | v1 イベント配列と `next_cursor` |
+| `/api/projects/{id}/events/stream?after=0` | v1 イベントの SSE |
+| `/api/agents/{id}`、`/api/tasks/{id}`、`/api/runs/{id}` | ID、プロジェクト、保存済み `record`、関連 `events` |
+| `/api/projects/{id}/timeline?after=0` | 全種類のイベントを再生順に返す。形式は events と共通 |
+| `/api/projects/{id}/budget` | UTC 当日の予約済みプロバイダー呼び出し数、全日の有効予約数、保存済みポリシーの `limits` と `consumption` |
+| `/healthz` | HTTP プロセスが応答可能なら `{"status":"ok"}` |
+| `/readyz` | 既存の SQLite DB と読み取りに必要なテーブルにアクセスできれば `{"status":"ok"}`。アクセス不可なら 503 |
+
+詳細 API の `record` は、対象がイベントにのみ存在する場合は `null`。
+同じ ID が複数プロジェクトにある場合は 409 を返す。`?project_id=...` で対象を指定できる。
+予算の呼び出し数は解放済み予約を含む。DB にポリシーが紐づいていない場合は
+`limits` と `consumption` が `null` になる。
+
+## カーソルと SSE
+
+- 初回はスナップショットを読み、続きの `after` に `sequence` を指定する。
+  ログの先頭から読むときは 0 を指定する。カーソルはプロジェクト単位で単調増加する整数。
+- JSON は `sequence > after` のコミット済みイベントを昇順で返す。
+  `next_cursor` は末尾の `sequence` で、空の応答では指定した `after` と同じ。
+- SSE は同じ条件で履歴を配信し、接続中に追加されたコミット済みイベントを続けて配信する。
+  各フレームの `id` は十進数の `sequence`、`data` は JSON の v1 イベント。
+  接続時とアイドル時には SSE コメントを送る。
+- SSE 再接続で `Last-Event-ID` が指定された場合、その値から再開する。
+  JSON 補完と SSE が重複したときは、クライアントで `event_id` または
+  `(project_id, sequence)` を使って重複を除く。カーソルは連続して適用できた位置まで進める。
+- イベントの詳細は [EVENT_SCHEMA.md](EVENT_SCHEMA.md) を参照。
+
+## OpenAPI 3.1
+
+以下の JSON は `GET /openapi.json` の契約スナップショット。テストで実装の出力との一致を検証する。
+
+```json
+{
+  "openapi": "3.1.0",
+  "info": {"title": "AI Dev Colony Read API", "version": "1.0.0"},
+  "paths": {
+    "/healthz": {
+      "get": {
+        "summary": "Health",
+        "operationId": "health_healthz_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Health"}}}
+          }
+        }
+      }
+    },
+    "/readyz": {
+      "get": {
+        "summary": "Ready",
+        "operationId": "ready_readyz_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Health"}}}
+          },
+          "503": {
+            "description": "Event store unavailable.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          }
+        }
+      }
+    },
+    "/api/projects": {
+      "get": {
+        "summary": "Projects",
+        "operationId": "projects_api_projects_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {"$ref": "#/components/schemas/Project"},
+                  "type": "array",
+                  "title": "Response Projects Api Projects Get"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Event store unavailable.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          }
+        }
+      }
+    },
+    "/api/projects/{id}/snapshot": {
+      "get": {
+        "summary": "Snapshot",
+        "operationId": "snapshot_api_projects__id__snapshot_get",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {"type": "string", "minLength": 1, "title": "Id"}
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Snapshot"}}}
+          },
+          "503": {
+            "description": "Event store unavailable.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "404": {
+            "description": "Project or entity not found.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "422": {
+            "description": "Request validation failed.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/InvalidRequest"}}}
+          }
+        }
+      }
+    },
+    "/api/projects/{id}/events": {
+      "get": {
+        "summary": "Events",
+        "operationId": "events_api_projects__id__events_get",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {"type": "string", "minLength": 1, "title": "Id"}
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 9223372036854775807,
+              "minimum": 0,
+              "description": "Exclusive project sequence.",
+              "default": 0,
+              "title": "After"
+            },
+            "description": "Exclusive project sequence."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/EventPage"}}}
+          },
+          "503": {
+            "description": "Event store unavailable.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "404": {
+            "description": "Project or entity not found.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "422": {
+            "description": "Request validation failed.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/InvalidRequest"}}}
+          }
+        }
+      }
+    },
+    "/api/projects/{id}/timeline": {
+      "get": {
+        "summary": "Timeline",
+        "description": "Read timeline entries in replay order, including all event types.",
+        "operationId": "timeline_api_projects__id__timeline_get",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {"type": "string", "minLength": 1, "title": "Id"}
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 9223372036854775807,
+              "minimum": 0,
+              "description": "Exclusive project sequence.",
+              "default": 0,
+              "title": "After"
+            },
+            "description": "Exclusive project sequence."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/EventPage"}}}
+          },
+          "503": {
+            "description": "Event store unavailable.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "404": {
+            "description": "Project or entity not found.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "422": {
+            "description": "Request validation failed.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/InvalidRequest"}}}
+          }
+        }
+      }
+    },
+    "/api/projects/{id}/events/stream": {
+      "get": {
+        "summary": "Stream",
+        "operationId": "stream_api_projects__id__events_stream_get",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {"type": "string", "minLength": 1, "title": "Id"}
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 9223372036854775807,
+              "minimum": 0,
+              "description": "Exclusive project sequence.",
+              "default": 0,
+              "title": "After"
+            },
+            "description": "Exclusive project sequence."
+          },
+          {
+            "name": "Last-Event-ID",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [{"type": "integer", "maximum": 9223372036854775807, "minimum": 0}, {"type": "null"}],
+              "description": "Resume cursor. Takes precedence over after.",
+              "title": "Last-Event-Id"
+            },
+            "description": "Resume cursor. Takes precedence over after."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "SSE frames with sequence in id and one v1 Event as JSON in data.",
+            "content": {"text/event-stream": {"schema": {"type": "string"}}}
+          },
+          "503": {
+            "description": "Event store unavailable.",
+            "content": {"text/event-stream": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "404": {
+            "description": "Project or entity not found.",
+            "content": {"text/event-stream": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "422": {
+            "description": "Request validation failed.",
+            "content": {"text/event-stream": {"schema": {"$ref": "#/components/schemas/InvalidRequest"}}}
+          }
+        }
+      }
+    },
+    "/api/agents/{id}": {
+      "get": {
+        "summary": "Agent",
+        "operationId": "agent_api_agents__id__get",
+        "parameters": [
+          {"name": "id", "in": "path", "required": true, "schema": {"type": "string", "title": "Id"}},
+          {
+            "name": "project_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [{"type": "string"}, {"type": "null"}],
+              "description": "Disambiguate an ID by project.",
+              "title": "Project Id"
+            },
+            "description": "Disambiguate an ID by project."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AgentDetail"}}}
+          },
+          "503": {
+            "description": "Event store unavailable.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "404": {
+            "description": "Project or entity not found.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "422": {
+            "description": "Request validation failed.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/InvalidRequest"}}}
+          },
+          "409": {
+            "description": "ID exists in multiple projects. Supply project_id.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          }
+        }
+      }
+    },
+    "/api/tasks/{id}": {
+      "get": {
+        "summary": "Task",
+        "operationId": "task_api_tasks__id__get",
+        "parameters": [
+          {"name": "id", "in": "path", "required": true, "schema": {"type": "string", "title": "Id"}},
+          {
+            "name": "project_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [{"type": "string"}, {"type": "null"}],
+              "description": "Disambiguate an ID by project.",
+              "title": "Project Id"
+            },
+            "description": "Disambiguate an ID by project."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/TaskDetail"}}}
+          },
+          "503": {
+            "description": "Event store unavailable.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "404": {
+            "description": "Project or entity not found.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "422": {
+            "description": "Request validation failed.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/InvalidRequest"}}}
+          },
+          "409": {
+            "description": "ID exists in multiple projects. Supply project_id.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          }
+        }
+      }
+    },
+    "/api/runs/{id}": {
+      "get": {
+        "summary": "Run",
+        "operationId": "run_api_runs__id__get",
+        "parameters": [
+          {"name": "id", "in": "path", "required": true, "schema": {"type": "string", "title": "Id"}},
+          {
+            "name": "project_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [{"type": "string"}, {"type": "null"}],
+              "description": "Disambiguate an ID by project.",
+              "title": "Project Id"
+            },
+            "description": "Disambiguate an ID by project."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RunDetail"}}}
+          },
+          "503": {
+            "description": "Event store unavailable.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "404": {
+            "description": "Project or entity not found.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "422": {
+            "description": "Request validation failed.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/InvalidRequest"}}}
+          },
+          "409": {
+            "description": "ID exists in multiple projects. Supply project_id.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          }
+        }
+      }
+    },
+    "/api/projects/{id}/budget": {
+      "get": {
+        "summary": "Budget",
+        "operationId": "budget_api_projects__id__budget_get",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {"type": "string", "minLength": 1, "title": "Id"}
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Budget"}}}
+          },
+          "503": {
+            "description": "Event store unavailable.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "404": {
+            "description": "Project or entity not found.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "422": {
+            "description": "Request validation failed.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/InvalidRequest"}}}
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Agent": {
+        "properties": {
+          "provider": {"type": "string", "title": "Provider"},
+          "model": {"type": "string", "title": "Model"},
+          "capabilities": {"items": {"$ref": "#/components/schemas/JsonValue"}, "type": "array", "title": "Capabilities"},
+          "active_roles": {"items": {"$ref": "#/components/schemas/JsonValue"}, "type": "array", "title": "Active Roles"},
+          "status": {"type": "string", "title": "Status"},
+          "session_ref": {"anyOf": [{"type": "string"}, {"type": "null"}], "title": "Session Ref"}
+        },
+        "type": "object",
+        "required": ["provider", "model", "capabilities", "active_roles", "status", "session_ref"],
+        "title": "Agent"
+      },
+      "AgentDetail": {
+        "properties": {
+          "project_id": {"type": "string", "title": "Project Id"},
+          "events": {"items": {"$ref": "#/components/schemas/Event"}, "type": "array", "title": "Events"},
+          "agent_id": {"type": "string", "title": "Agent Id"},
+          "record": {"anyOf": [{"$ref": "#/components/schemas/Agent"}, {"type": "null"}]}
+        },
+        "type": "object",
+        "required": ["project_id", "events", "agent_id", "record"],
+        "title": "AgentDetail"
+      },
+      "Budget": {
+        "properties": {
+          "project_id": {"type": "string", "title": "Project Id"},
+          "utc_day": {"type": "string", "format": "date", "title": "Utc Day"},
+          "provider_calls_reserved": {"type": "integer", "title": "Provider Calls Reserved"},
+          "active_runs": {"type": "integer", "title": "Active Runs"},
+          "limits": {"anyOf": [{"$ref": "#/components/schemas/JsonObject"}, {"type": "null"}]},
+          "consumption": {"anyOf": [{"$ref": "#/components/schemas/JsonObject"}, {"type": "null"}]}
+        },
+        "type": "object",
+        "required": ["project_id", "utc_day", "provider_calls_reserved", "active_runs", "limits", "consumption"],
+        "title": "Budget"
+      },
+      "Error": {
+        "properties": {"detail": {"type": "string", "title": "Detail"}},
+        "type": "object",
+        "required": ["detail"],
+        "title": "Error"
+      },
+      "Event": {
+        "properties": {
+          "schema_version": {"type": "integer", "const": 1, "title": "Schema Version"},
+          "event_id": {"type": "string", "minLength": 1, "title": "Event Id"},
+          "timestamp": {"type": "string", "format": "date-time", "title": "Timestamp"},
+          "type": {"$ref": "#/components/schemas/EventType"},
+          "project_id": {"type": "string", "minLength": 1, "title": "Project Id"},
+          "agent_id": {"anyOf": [{"type": "string", "minLength": 1}, {"type": "null"}], "title": "Agent Id"},
+          "task_id": {"anyOf": [{"type": "string", "minLength": 1}, {"type": "null"}], "title": "Task Id"},
+          "run_id": {"anyOf": [{"type": "string", "minLength": 1}, {"type": "null"}], "title": "Run Id"},
+          "correlation_id": {"anyOf": [{"type": "string", "minLength": 1}, {"type": "null"}], "title": "Correlation Id"},
+          "source": {"type": "string", "minLength": 1, "title": "Source"},
+          "mode": {"type": "string", "enum": ["demo", "replay", "live"], "title": "Mode"},
+          "payload": {
+            "additionalProperties": {"$ref": "#/components/schemas/JsonValue"},
+            "type": "object",
+            "title": "Payload"
+          },
+          "sequence": {"type": "integer", "minimum": 1.0, "title": "Sequence"}
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "schema_version",
+          "event_id",
+          "timestamp",
+          "type",
+          "project_id",
+          "source",
+          "mode",
+          "payload",
+          "sequence"
+        ],
+        "title": "Event"
+      },
+      "EventPage": {
+        "properties": {
+          "events": {"items": {"$ref": "#/components/schemas/Event"}, "type": "array", "title": "Events"},
+          "next_cursor": {"type": "integer", "title": "Next Cursor"}
+        },
+        "type": "object",
+        "required": ["events", "next_cursor"],
+        "title": "EventPage"
+      },
+      "EventType": {
+        "type": "string",
+        "enum": [
+          "agent.created",
+          "agent.role.changed",
+          "agent.status.changed",
+          "discussion.started",
+          "message.recorded",
+          "decision.made",
+          "task.proposed",
+          "task.claimed",
+          "task.state.changed",
+          "tool.started",
+          "tool.completed",
+          "experiment.completed",
+          "verification.completed",
+          "task.review.completed",
+          "integration.completed",
+          "budget.updated",
+          "run.checkpointed",
+          "system.paused",
+          "system.resumed",
+          "system.degraded"
+        ],
+        "title": "EventType"
+      },
+      "Health": {
+        "properties": {"status": {"type": "string", "const": "ok", "title": "Status"}},
+        "type": "object",
+        "required": ["status"],
+        "title": "Health"
+      },
+      "InvalidRequest": {
+        "properties": {
+          "detail": {"items": {"$ref": "#/components/schemas/ValidationIssue"}, "type": "array", "title": "Detail"}
+        },
+        "type": "object",
+        "required": ["detail"],
+        "title": "InvalidRequest"
+      },
+      "JsonObject": {"additionalProperties": {"$ref": "#/components/schemas/JsonValue"}, "type": "object"},
+      "JsonValue": {},
+      "Project": {
+        "properties": {
+          "project_id": {"type": "string", "title": "Project Id"},
+          "repo_ref": {"type": "string", "title": "Repo Ref"},
+          "goal": {"type": "string", "title": "Goal"},
+          "policy_id": {"anyOf": [{"type": "string"}, {"type": "null"}], "title": "Policy Id"},
+          "default_branch": {"type": "string", "title": "Default Branch"},
+          "state": {"type": "string", "title": "State"}
+        },
+        "type": "object",
+        "required": ["project_id", "repo_ref", "goal", "policy_id", "default_branch", "state"],
+        "title": "Project"
+      },
+      "Run": {
+        "properties": {
+          "task_id": {"type": "string", "title": "Task Id"},
+          "base_sha": {"anyOf": [{"type": "string"}, {"type": "null"}], "title": "Base Sha"},
+          "head_sha": {"anyOf": [{"type": "string"}, {"type": "null"}], "title": "Head Sha"},
+          "sandbox_ref": {"anyOf": [{"type": "string"}, {"type": "null"}], "title": "Sandbox Ref"},
+          "status": {"type": "string", "title": "Status"},
+          "cost": {"anyOf": [{"type": "string"}, {"type": "null"}], "title": "Cost"}
+        },
+        "type": "object",
+        "required": ["task_id", "base_sha", "head_sha", "sandbox_ref", "status", "cost"],
+        "title": "Run"
+      },
+      "RunDetail": {
+        "properties": {
+          "project_id": {"type": "string", "title": "Project Id"},
+          "events": {"items": {"$ref": "#/components/schemas/Event"}, "type": "array", "title": "Events"},
+          "run_id": {"type": "string", "title": "Run Id"},
+          "record": {"anyOf": [{"$ref": "#/components/schemas/Run"}, {"type": "null"}]}
+        },
+        "type": "object",
+        "required": ["project_id", "events", "run_id", "record"],
+        "title": "RunDetail"
+      },
+      "Snapshot": {
+        "properties": {
+          "project_id": {"type": "string", "title": "Project Id"},
+          "sequence": {"type": "integer", "title": "Sequence"},
+          "state": {"$ref": "#/components/schemas/State"}
+        },
+        "type": "object",
+        "required": ["project_id", "sequence", "state"],
+        "title": "Snapshot"
+      },
+      "State": {"additionalProperties": {"$ref": "#/components/schemas/JsonValue"}, "type": "object"},
+      "Task": {
+        "properties": {
+          "dependencies": {"items": {"$ref": "#/components/schemas/JsonValue"}, "type": "array", "title": "Dependencies"},
+          "assignee": {"anyOf": [{"type": "string"}, {"type": "null"}], "title": "Assignee"},
+          "state": {"type": "string", "title": "State"},
+          "criteria": {"items": {"$ref": "#/components/schemas/JsonValue"}, "type": "array", "title": "Criteria"},
+          "attempts": {"type": "integer", "title": "Attempts"},
+          "lease": {"anyOf": [{"$ref": "#/components/schemas/JsonObject"}, {"type": "null"}]}
+        },
+        "type": "object",
+        "required": ["dependencies", "assignee", "state", "criteria", "attempts", "lease"],
+        "title": "Task"
+      },
+      "TaskDetail": {
+        "properties": {
+          "project_id": {"type": "string", "title": "Project Id"},
+          "events": {"items": {"$ref": "#/components/schemas/Event"}, "type": "array", "title": "Events"},
+          "task_id": {"type": "string", "title": "Task Id"},
+          "record": {"anyOf": [{"$ref": "#/components/schemas/Task"}, {"type": "null"}]}
+        },
+        "type": "object",
+        "required": ["project_id", "events", "task_id", "record"],
+        "title": "TaskDetail"
+      },
+      "ValidationIssue": {
+        "properties": {
+          "loc": {
+            "items": {"anyOf": [{"type": "string"}, {"type": "integer"}]},
+            "type": "array",
+            "title": "Loc"
+          },
+          "msg": {"type": "string", "title": "Msg"},
+          "type": {"type": "string", "title": "Type"}
+        },
+        "type": "object",
+        "required": ["loc", "msg", "type"],
+        "title": "ValidationIssue"
+      }
+    }
+  }
+}
+```
