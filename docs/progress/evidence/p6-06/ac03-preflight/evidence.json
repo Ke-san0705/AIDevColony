@@ -1,0 +1,29 @@
+{
+  "summary": {
+    "mode": "live",
+    "correlation_id": "p6-06-ac03-preflight",
+    "status": "stopped",
+    "reason": "GEMINI_API_KEY is required",
+    "scenario": "ac03-handoff"
+  },
+  "events": [
+    {
+      "schema_version": 1,
+      "event_id": "25ffedbd-003d-4818-b04e-d37a19d2932f",
+      "timestamp": "2026-12-09T10:14:52.584788Z",
+      "type": "task.state.changed",
+      "project_id": "local-discovery",
+      "agent_id": "live-implementer",
+      "task_id": "double-coverage",
+      "run_id": "c89f1ac3-9f20-4f86-a57c-cd6827a31a28",
+      "correlation_id": "p6-06-ac03-preflight",
+      "source": "discovery",
+      "mode": "live",
+      "payload": {
+        "to": "FAILED",
+        "base_sha": "f8e5ee323fefc176044f6419444d0139ed379743"
+      },
+      "sequence": 2
+    }
+  ]
+}
