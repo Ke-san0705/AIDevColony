@@ -127,6 +127,9 @@
 - P6-02 完了（2026-12-09）：PR #68 をマージ（f31e70d6）、Issue #62 は自動クローズ。テスト 417 件成功（CI check-runs 2件とも success、監視側ローカル再実行でも 417 passed）。Gemini 評価（gemini-3.6-flash、8,818 トークン）マージ可・指摘なし。Cloud で採取スクリプトを実行したが GEMINI_API_KEY 未設定で終了コード 2、実 Gemini API の通信・再配信は未実施のため AC-05 は NOT_RUN のまま VALIDATION.md に判定根拠を記録（Issue の受入条件どおり）。テストデータは live 証拠に含めていない
 - P6-03 完了（2026-12-09）：PR #69 をマージ（f533af48）、Issue #63 は自動クローズ。テスト 456 件成功（CI check-runs 2件とも success、監視側ローカル再実行でも 456 passed）。Gemini 評価（gemini-3.6-flash、指定は gemini-3.5-flash、6,954 トークン）マージ可・指摘なし。Cloud で rootless Docker による検証器のコンテナ実行を確認、監視側 VM は BLOCKED。AC-10 全体は NOT_RUN のまま VALIDATION.md に判定根拠を記録（Issue の受入条件どおり）
 - P6-04 完了（2026-12-09）：PR #70 をマージ（e9b2fa68、squash）、Issue #64 は自動クローズ。テスト 462 件成功（CI check-runs 2件とも success、監視側ローカル再実行でも 462 passed）。Gemini 評価（gemini-3.6-flash、13,624 トークン）マージ可・指摘なし。設計書 §6.2 どおり同一 base SHA・共通テスト条件・個別ブランチ・独立ワークツリーで 2 仮説を並行試行し、experiment_group_id で関連付けた比較結果と採用／不採用理由をイベントに記録。イベント契約 v1 は不変（新規イベント種別なし、schema_version 1）。低重大度の所感 1 件（非採用だがゲート合格の候補の experiment.completed の status は "eligible" のままで、decision.made 側で ranked_lower_on_* として不採用理由を記録する。挙動に影響なし）は次回以降の参考として記録
+- P6-05 完了（設置待ち、2026-12-09）：tick ワークフロー（docs/ci/tick.yml）の設置状態を API で確認したところ 404（未設置）。受入条件どおり「設置待ち」を VALIDATION.md に記録し、AC-07・AC-11・AC-12 は NOT_RUN のまま Issue #65 をコメント付きでクローズ（Codex タスクは開始せず、PR なし）。設置後に実 Actions の証拠を取る場合は Issue を開き直すこと
+- P6-06 完了（2026-12-09）：PR #71 をマージ（ddb94004、squash）、Issue #66 は自動クローズ。証拠パック docs/progress/evidence/p6-06/ を作成し、VALIDATION.md に P6-06 の判定根拠（対象 AC 6 件の判定、Codex／Muse adapter の判断、範囲外項目）を記録。対象 AC はすべて NOT_RUN のまま。テストは CI check-runs 2件とも success（PR 本文は 462 件成功と報告）。監視側のローカル再実行は今回は未実施（クローン内容の実行リスクチェックにより git／pytest の実行が制限されたため。CI の成功を証拠とする）。Gemini 評価（gemini-3.5-flash、2,652 トークン）マージ可・指摘なし。参照リンク（p5-06 の証拠 JSON、fixtures/ac03-handoff/README.md、docs/ci/tick.md、README の比較実験節）はすべて存在を確認
+- **P6 完了（2026-12-09）**：Issue #61〜#66 すべてクローズ。P6 の完了は製品の完成ではない（AC-03・AC-05・AC-07・AC-10・AC-11・AC-12 は NOT_RUN。VALIDATION.md のとおり、mock のみの結果で PASS にしない）。tick ワークフローは未設置のため実 Actions の証拠は未取得（P6-05 の設置待ち記録のとおり。設置後に Issue を開き直して証拠を取る）
 
 | タスク | Issue | 状態 |
 |---|---|---|
@@ -134,8 +137,8 @@
 | P6-02 AC-05 の live 実証 | #62 | 完了（PR #68 マージ、2026-12-09） |
 | P6-03 AC-10 の全体判定 | #63 | 完了（PR #69 マージ、2026-12-09） |
 | P6-04 比較実験（experiment_group_id）の実装 | #64 | 完了（PR #70 マージ、2026-12-09） |
-| P6-05 実 Actions 証拠の取得 | #65 | 未着手 |
-| P6-06 P6 出口の証明 | #66 | 未着手 |
+| P6-05 実 Actions 証拠の取得 | #65 | 完了（設置待ちとしてクローズ、2026-12-09） |
+| P6-06 P6 出口の証明 | #66 | 完了（PR #71 マージ、2026-12-09） |
 
 ## pytest ワークフローの設置手順（P3-05）
 
@@ -174,6 +177,7 @@ AC-01・AC-02・AC-04・AC-06・AC-08・AC-09 は live／ローカル実測で P
 - P4 完了（2026-12-09）。P4-01〜06 をすべて完了。P1〜P4 の完了は製品の完成ではない（AC-01・AC-02・AC-04・AC-09 は live 実測で PASS、AC-03 を含む残りは NOT_RUN。VALIDATION.md のとおり）
 - P5 開始（2026-12-09）：P5 設計案（docs/design/p5-design-2026-12-09.md）をユーザーの新ルールにより承認扱いで開始。BACKLOG に P5-01〜06 を追加し、Issue を作成した。永続ストアは専用ブランチ `adc-state` 方式に決定。P5 の完了も製品の完成ではない
 - P6 開始（2026-12-09）：P6 設計案（docs/design/p6-design-2026-12-09.md）をユーザーの新ルールにより承認扱いで開始。BACKLOG に P6-01〜06 を追加し、Issue を作成した。残る未検証 AC（03・05・07・10・11・12）の実証と、比較実験（experiment_group_id）の実装。Codex／Muse の製品内 adapter 化は P6 では実装しない。P6 の完了も製品の完成ではない
+- P6 完了（2026-12-09）：Issue #61〜#66 すべてクローズ。P6 の完了は製品の完成ではない（AC-03・AC-05・AC-07・AC-10・AC-11・AC-12 は NOT_RUN。VALIDATION.md のとおり）。tick ワークフローは未設置のため実 Actions の証拠は未取得（設置後に Issue を開き直して証拠を取る）
 
 
 
