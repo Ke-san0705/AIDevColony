@@ -107,6 +107,8 @@
 - P5-03 完了（2026-12-09）：PR #57 をマージ（02153a12）、Issue #51 は自動クローズ。テスト 410 件成功（監視側で再実行して確認。CI の pytest も 2 件成功）、再現スクリプト `python -m docs.ci.verify_tick_recovery` を監視側で再実行し成功（4プロセス、sequence 1→6→17→18、SIGKILL による中断と期限切れリース回収、fencing 1→2、成果物 SHA-256 一致を確認。PR の証拠 JSON と構造一致）。Gemini 評価（gemini-3.6-flash、指定は gemini-3.5-flash、8,235 トークン）マージ可・[低] 指摘1件（worker 呼び出しの引数順序）のみで動作影響なし。AC-06 を PASS に更新（ローカルの独立ワーカーによる実証）、AC-12 は実 Actions の別 job とブラウザ閉鎖の証拠が未取得のため全体 NOT_RUN のまま。tick ワークフローの `.github/workflows/` への設置は本人のブラウザ経由が別途必要
 - P5-04 完了（2026-12-09）：PR #58 をマージ（3dee22dd）、Issue #52 は自動クローズ。テスト 410 件成功（監視側で再実行して確認。CI の pytest も 2 件成功）、再現スクリプト `python -m docs.ci.verify_stop_resume` を監視側で再実行し成功（11回の別起動、sequence 1〜26 欠番なし、停止中の2回の tick は処理0・READY 課題を保持、明示 resume 後に1回だけ取得・SUCCEEDED、所有プロセスの回収を確認。PR の証拠と構造一致）。Gemini 評価（gemini-3.5-flash、3,072 トークン）マージ可・指摘なし。AC-07・AC-11 はローカル実証の根拠を VALIDATION.md に記録したが、実 Actions の別 job と製品プロセス回収の証拠が未取得のため全体 NOT_RUN のまま。tick ワークフローの `.github/workflows/` への設置は本人のブラウザ経由が別途必要
 - P5-05 完了（2026-12-09）：PR #59 をマージ（6b82bd72、ドラフトで作成されたため Ready 化してからマージ）、Issue #53 は自動クローズ。テスト 416 件成功（監視側で再実行して確認。CI の pytest も 2 件成功。`test_serve_sse_appends_and_reconnects` のみ監視側環境で失敗したが main でも同一の失敗のため PR と無関係の既存事象）。Gemini 評価（gemini-3.6-flash、指定は gemini-3.5-flash、2回目 13,248 トークン）マージ可・指摘なし。1回目の [低] 指摘1件（`candidate_directory` の `sleep` ガード）は実コードで確認したところ誤検出（`remaining()` は期限切れ時に ProviderTimeout を送出するため負値は sleep に渡らない）。AC-08 を PASS に更新（ローカルの live CLI による実証。費用は `unknown` で呼び出し回数制限）、AC-05 は実 Gemini API 成功後の再配信が未実施のため NOT_RUN のまま。tick ワークフローの `.github/workflows/` への設置は本人のブラウザ経由が別途必要
+- P5-06 完了（2026-12-09）：PR #60 をマージ（13567b7c）、Issue #54 は自動クローズ。テスト 416 件成功（監視側で再実行して確認。CI の pytest も 2 件成功）、verify_tick_recovery／verify_stop_resume を監視側で再実行し成功（PR の証拠 JSON と構造一致：sequence 1〜18／1〜26 欠番なし、fencing 1→2、SHA-256 の run 内一致）。Gemini 評価（gemini-3.6-flash、指定は gemini-3.5-flash、3,936 トークン）マージ可・指摘なし。証拠パック（docs/progress/evidence/p5-06/）と運用手順書（docs/OPERATIONS.md）を追加。AC-06・AC-08 は PASS のまま、AC-05・07・11・12 は実 Actions の証拠が未取得のため NOT_RUN のまま。tick ワークフローの `.github/workflows/` への設置は本人のブラウザ経由が別途必要
+- **P5 完了（2026-12-09）**：Issue #49〜#54 すべてクローズ。P5 の完了は製品の完成ではない（AC-01・AC-02・AC-04・AC-06・AC-08・AC-09 は live／ローカル実測で PASS、AC-03・AC-05・AC-07・AC-10・AC-11・AC-12 は NOT_RUN。VALIDATION.md のとおり、mock のみの結果で PASS にしない）。tick ワークフローの `.github/workflows/` への設置は本人のブラウザ経由が未了で、実 Actions の別 job による継続・停止・再開の証拠（AC-05・07・11・12 の全体 PASS に必要）は未採取
 
 | タスク | Issue | 状態 |
 |---|---|---|
@@ -115,7 +117,7 @@
 | P5-03 別起動を跨ぐ継続・復旧の実証 | #51 | 完了（PR #57 マージ、2026-12-09） |
 | P5-04 停止・再開・待機の実証 | #52 | 完了（PR #58 マージ、2026-12-09） |
 | P5-05 冪等性・制限遵守の実証 | #53 | 完了（PR #59 マージ、2026-12-09） |
-| P5-06 P5 出口の証明 | #54 | 未着手 |
+| P5-06 P5 出口の証明 | #54 | 完了（PR #60 マージ、2026-12-09） |
 
 
 ## pytest ワークフローの設置手順（P3-05）
