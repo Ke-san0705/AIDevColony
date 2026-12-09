@@ -10,7 +10,7 @@
 | AC-02 | 目標設定後、人間の個別指示なしに有益な課題を2件以上発見・処理する | P3 | 課題根拠、開始/完了イベント、Git/CI 証拠 | PASS | デモ repo での実証が前提。[P2-06 の判定根拠](#p2-06-の判定根拠)／[P3-01 の live 実測](#p3-01-の判定根拠)（2026-12-09、相関 ID 6096ad71-45f0-49b7-b5b8-6ac4be6833cd、2 件の課題を完了し fixture Git の main に統合） [P3-06 の判定根拠](#p3-06-の判定根拠issue-30)。マージ後の live 実測で 2 件を完了。 |
 | AC-03 | 自薦/推薦と実行結果に基づく役割変更または引き渡しが1回以上ある | P2 | 提案・決定・担当変更イベント | PASS | P1 では状態とイベントの受け皿のみ用意。[P2-06 の判定根拠](#p2-06-の判定根拠)／[P3-01 の live 実測](#p3-01-の判定根拠)（2026-12-09 の実行には推薦・引き渡しのイベントが無かったため NOT_RUN のまま） ／[P6-01 の判定根拠](#p6-01-の判定根拠) [P6-06](#p6-06-の判定根拠issue-66) ／[P7-01 の判定根拠](#p7-01-の判定根拠issue-72)（2026-12-09、監視側 live 実測で同一相関 ID の推薦→決定→担当変更→後任の実装イベント列を確認） |
 | AC-04 | 故意の失敗ケースで不合格となり、上限内で修正・再評価する | P3（経路の前提は P1-06） | 失敗と修正前後の SHA・テスト結果 | PASS | mock 経路は P1-06 で用意するが、実 AI での実証までは NOT_RUN。[P2-06 の判定根拠](#p2-06-の判定根拠)／[P3-01 の live 実測](#p3-01-の判定根拠)（2026-12-09、2 件とも attempt 0 の不合格と修正後の attempt 1 の合格を照合） [P3-06 の判定根拠](#p3-06-の判定根拠issue-30)。マージ後の live 実測で両課題の基準不合格と修正後の合格を確認。 |
-| AC-05 | 同じ run の再配信で二重の外部操作が発生しない | P1 | リース・冪等性テスト、Git/PR 記録 | NOT_RUN | ローカル Git とイベントの件数は再配信前後で一致。実 Gemini API 成功後の同一 run 再配信はキー未設定のため未実施。[P6-02 の判定根拠](#p6-02-の判定根拠)／[P5-05 の判定根拠](#p5-05-の判定根拠issue-53) [P5-06 証拠パック](evidence/p5-06/README.md#ac-の判定根拠) [P6-06](#p6-06-の判定根拠issue-66) |
+| AC-05 | 同じ run の再配信で二重の外部操作が発生しない | P1 | リース・冪等性テスト、Git/PR 記録 | PASS | [P6-02 の判定根拠](#p6-02-の判定根拠)／[P5-05 の判定根拠](#p5-05-の判定根拠issue-53) [P5-06 証拠パック](evidence/p5-06/README.md#ac-の判定根拠) [P6-06](#p6-06-の判定根拠issue-66) ／[P7-02 の判定根拠](#p7-02-の判定根拠issue-73)（2026-12-09、監視側 live 実測で実 Gemini API 成功後の同一 run 再配信前後でイベント列・Git ref・コミット列・統合・provider 利用記録・サマリーがすべて一致） |
 | AC-06 | プロセス中断・再起動で未完了作業を復旧する | P1 | チェックポイント、再開結果、成果物整合 | PASS | ローカルの独立ワーカーで期限切れリースの回収、再実行、Git 成果物の整合を確認。[P5-03 の判定根拠](#p5-03-の判定根拠issue-51) [P5-06 証拠パック](evidence/p5-06/README.md#ac-の判定根拠) |
 | AC-07 | 停止後に新規作業が起動せず、所有プロセスが回収される。再開は許可条件を満たす | P1（一部 P5） | 停止時刻、起動拒否、残留確認、再開証拠 | NOT_RUN | 別起動で停止を維持し、明示再開後に課題を取得。製品による稼働中プロセスの回収と実 Actions の証拠は未取得。[P5-04 の判定根拠](#p5-04-の判定根拠issue-52) [P5-06 証拠パック](evidence/p5-06/README.md#ac-の判定根拠) [P6-06](#p6-06-の判定根拠issue-66) |
 | AC-08 | 呼び出し・並行数・時間等の制限を超えない。認証失敗・予算枯渇時に安全停止/待機する | P1 | 境界値・競合・異常系テスト | PASS | ローカルの live CLI で呼び出し数・並行枠・期限の超過時の待機、実行中の期限切れと認証情報欠落時の停止を確認。費用は `unknown`。[P5-05 の判定根拠](#p5-05-の判定根拠issue-53) [P5-06 証拠パック](evidence/p5-06/README.md#ac-の判定根拠) |
@@ -528,3 +528,46 @@ Gemini のレート制限（HTTP 429）で停止したため、後任候補の�
 | AC | 判定 | 根拠 |
 | --- | --- | --- |
 | AC-03 | PASS | 検証失敗をきっかけに推薦→決定→担当変更→後任が同一 run で実装する一連のイベント列を、live（実 Gemini API）の実行で同一相関 ID・run・タスク内に確認した。SQLite のイベント列と JSON 抽出結果、fixture Git の SHA 列（attempt 1／2）を照合済み。 |
+
+## P7-02 の判定根拠（Issue #73）
+
+監視側 VM で ADC コミット `b1b428179af4c6d9a1cc8fc88f5c86819c54f1bf`
+（Issue #73 の [PR #78](https://github.com/Ke-san0705/AIDevColony/pull/78) の
+マージ。`scripts/validate_ac05.py` の再配信検証を強化したものを含む）
+を使い、以下を実行した（P7 設計案の判断1：AC-05 の live 実行は監視側で行う）。
+
+```sh
+python -m scripts.validate_ac05 --policy live-policy.toml \
+  --output ac05-evidence
+```
+
+`live-policy.toml` は P3-06 の live 実測と同じもの（`mode = "live"`、
+`project_allowlist = ["local-discovery"]`）。`scripts/validate_ac05` は
+同じ配信 ID で `live-discover` を 2 回起動する（初回＋再配信）。終了コードは
+0（`PASS`）。相関 ID は `p7-02-e24e9da4-1c48-416c-a9e8-0188021f1cba`、
+実行開始は 2026-12-09T12:08:16Z。証拠一式（`result.json`、
+`initial.json`／`redelivery.json`、`before.json`／`after.json`、`run.db`、
+fixture Git bundle）は監視側に保管。
+
+照合結果（再配信前後で同一）：
+
+| 照合項目 | 初回 | 再配信 | 一致 |
+| --- | ---: | ---: | --- |
+| イベント列（sequence・ID・種別） | 26 件 | 26 件 | 一致（`before.json` と `after.json` が同一） |
+| Git ref 名と SHA | 3 件 | 3 件 | 一致 |
+| コミット SHA 列 | 3 件 | 3 件 | 一致 |
+| 統合イベント（`integration.completed`） | 2 件 | 2 件 | 一致（両課題とも `approved`） |
+| `tool.completed` の provider 利用記録 | 6 件 | 6 件 | 一致（すべて `gemini`／`gemini-3.5-flash`、利用量記録あり） |
+| CLI サマリー | — | — | 一致（`initial.json` と `redelivery.json` が同一） |
+
+初回・再配信とも `mode: live`、同一相関 ID、完了 2 件
+（`adult-boundary`、`double-coverage`）、`discovered: 2`、
+`head_sha: 0cf4ca04a0e42ef2da4a85661217d50c61246306`。fixture Git の
+`main` は同 SHA。統合は `adult-boundary` が attempt 1（`e440affc…`）、
+`double-coverage` が attempt 1（`0cf4ca04…`）で承認済み。`tool.completed`
+6 件はすべて実 Gemini API（`gemini-3.5-flash`、利用量記録あり）で、
+mock の結果は証拠に含まない。
+
+| AC | 判定 | 根拠 |
+| --- | --- | --- |
+| AC-05 | PASS | 実 Gemini API で成功した run を同一引数で再配信し、イベント列・Git ref・コミット列・統合イベント・provider 利用記録・CLI サマリーがすべて一致した（再配信は保存済みサマリーを返し、終了コード 0）。二重の外部操作は発生していない。 |
