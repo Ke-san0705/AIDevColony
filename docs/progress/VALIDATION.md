@@ -443,3 +443,15 @@ Cloud の試行では `python:3.12-slim-bookworm`（digest
 `["is_adult", "missing_double_coverage"]`・終了コード 1 だった。
 別の起動でも非 root、ループバックのみ、ファイルシステムが読み取り専用で、
 Docker ソケットとホストのチェックアウトが存在しないことを確認した。
+
+## P6-05 の判定根拠（Issue #65）
+
+**AC-07・AC-11・AC-12 は NOT_RUN のまま。** 2026-12-09 19:1x JST に監視側で
+`.github/workflows/tick.yml` の設置状態を GitHub API で確認したところ
+`GET /repos/Ke-san0705/AIDevColony/contents/.github/workflows/tick.yml` が
+404 Not Found で、tick ワークフローは未設置だった。P6-05 の受入条件どおり
+「設置待ち」をここに記録し、対象 AC は NOT_RUN のまま Issue #65 を閉じる。
+実 Actions の別 job による証拠（sequence の単調進行、停止の維持と明示再開、
+待機からの再開）は未取得。tick ワークフローの設置は本人のブラウザ経由で
+`docs/ci/tick.yml` を `.github/workflows/` へ置く手順（`docs/ci/tick.md`）の
+ままで、設置後に P6-05 を再開する場合は Issue を開き直して証拠を取ること。
