@@ -18,7 +18,7 @@ from backend.provider import Patch, Proposal, ProviderResult, Review, Usage
 from backend.state_machine import OrganizationState
 from backend.tick import reduce_tick
 from scripts.validate_ac03 import extract_handoffs
-from scripts.validate_ac05 import snapshot as ac05_snapshot
+from scripts import validate_ac05
 
 
 @pytest.fixture
@@ -125,7 +125,7 @@ def test_goal_discovers_repairs_and_keeps_git_evidence(tmp_path, live_policy, mo
     assert boundary[2]["head_sha"] == discovery.git(evidence, "rev-parse", "main~1")
     pack = json.loads((evidence / "evidence.json").read_text())
     assert pack["summary"] == result
-    before = ac05_snapshot(db, evidence)
+    before = validate_ac05.snapshot(db, evidence)
     assert [event["payload"]["decision"] for event in before["integrations"]] == [
         "rejected", "approved", "approved",
     ]
@@ -137,7 +137,7 @@ def test_goal_discovers_repairs_and_keeps_git_evidence(tmp_path, live_policy, mo
     replay = run_delivery(db, evidence, write_live_policy(tmp_path), "recorded-run")
     assert replay.returncode == 0
     assert json.loads(replay.stdout) == result
-    assert ac05_snapshot(db, evidence) == before
+    assert validate_ac05.snapshot(db, evidence) == before
     assert {event["mode"] for event in pack["events"]} == {"live"}
     assert {event["correlation_id"] for event in pack["events"]} == {result["correlation_id"]}
     decisions = [event for event in pack["events"] if event["type"] == "integration.completed"]
@@ -454,6 +454,45 @@ def run_delivery(db, evidence, policy, delivery_id):
          "--policy", str(policy), "--evidence", str(evidence), "--delivery-id", delivery_id],
         env=env, capture_output=True, text=True, timeout=15,
     )
+
+
+def test_ac05_script_replays_the_same_delivery(tmp_path, monkeypatch):
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.setattr(discovery, "GeminiAdapter", ScriptedGemini)
+    output = tmp_path / "ac05"
+    output.mkdir()
+    policy = write_live_policy(tmp_path)
+    deliver = validate_ac05.deliver
+    commands = []
+
+    def deliver_with_scripted_initial_run(command, log):
+        commands.append(tuple(command))
+        if len(commands) == 1:
+            store = EventStore(output / "run.db", reduce_tick)
+            summary = discovery.run_discovery(
+                store, load_policy(policy), output / "fixture", delivery_id="recorded-run",
+            )
+            validate_ac05.write_json(log, {"exit_code": 0, "summary": summary})
+            return 0, summary
+        return deliver(command, log)
+
+    monkeypatch.setattr(validate_ac05, "deliver", deliver_with_scripted_initial_run)
+    report = {}
+    status, _ = validate_ac05.validate(output, policy, "recorded-run", report)
+
+    assert status == "PASS"
+    assert commands == [commands[0]] * 2
+    assert commands[0][1:] == (
+        "-m", "backend", "live-discover", "--db", str(output / "run.db"),
+        "--policy", str(policy), "--evidence", str(output / "fixture"),
+        "--delivery-id", "recorded-run",
+    )
+    assert report["matching"] == dict.fromkeys(
+        ["events", "refs", "commits", "integrations", "provider_calls", "summary"], True,
+    )
+    assert all(before == after > 0 for before, after in report["counts"].values())
+    for before, after in [("before.json", "after.json"), ("initial.json", "redelivery.json")]:
+        assert json.loads((output / before).read_text()) == json.loads((output / after).read_text())
 
 
 def discovery_snapshot(db, evidence):
