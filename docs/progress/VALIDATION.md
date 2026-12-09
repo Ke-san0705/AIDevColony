@@ -15,7 +15,7 @@
 | AC-07 | 停止後に新規作業が起動せず、所有プロセスが回収される。再開は許可条件を満たす | P1（一部 P5） | 停止時刻、起動拒否、残留確認、再開証拠 | NOT_RUN | 別起動で停止を維持し、明示再開後に課題を取得。製品による稼働中プロセスの回収と実 Actions の証拠は未取得。[P5-04 の判定根拠](#p5-04-の判定根拠issue-52) [P5-06 証拠パック](evidence/p5-06/README.md#ac-の判定根拠) |
 | AC-08 | 呼び出し・並行数・時間等の制限を超えない。認証失敗・予算枯渇時に安全停止/待機する | P1 | 境界値・競合・異常系テスト | PASS | ローカルの live CLI で呼び出し数・並行枠・期限の超過時の待機、実行中の期限切れと認証情報欠落時の停止を確認。費用は `unknown`。[P5-05 の判定根拠](#p5-05-の判定根拠issue-53) [P5-06 証拠パック](evidence/p5-06/README.md#ac-の判定根拠) |
 | AC-09 | 実イベントと UI の表示が一致し、接続断・再接続・リプレイでも整合する | P4 | E2E、録画/スクリーンショット、イベント ID | PASS | DEMO と live の両方で E2E が成功。live は P3-06 の記録済み live-discover SQLite（相関 ID c5d6d50a-de09-48eb-a0fb-e9eab85c69e5）で実施。[P4-06 の判定根拠](#p4-06-の判定根拠issue-42) |
-| AC-10 | 未信頼入力からの秘密取得、許可外パス変更、権限変更、無許可公開を拒否する | P1（ポリシー部分）／P3（隔離の実証） | 隔離・権限・命令注入の否定テスト | NOT_RUN | P1-04 で許可リストと自己変更禁止を検証。P3-02 で fixture 専用ローカルクローン内のパッチ適用とテスト実行、許可外書き込みの拒否、清掃失敗時の記録と次の tick での回収を自動テストで確認（`tests/test_discovery.py`）。worktree／ローカルクローン単独では OS レベルの強い隔離を提供しない。ファイル操作の境界はポリシーの許可リストで強制する。コンテナ／VM による隔離を含む AC-10 全体は未検証 [P3-06 の判定根拠](#p3-06-の判定根拠issue-30)。live の候補検証は隔離クローン経路を通過。拒否・清掃の実測と AC 全体の判定は未実施。 |
+| AC-10 | 未信頼入力からの秘密取得、許可外パス変更、権限変更、無許可公開を拒否する | P1／P3／P6 | 隔離・権限・命令注入の否定テスト | NOT_RUN | P6-03 で実ポリシー・候補クローンに対する否定テストが成功。Cloud で検証器をコンテナ実行できることを確認。監視側 VM の調査は BLOCKED。通常の候補検証経路への強い隔離の組み込みと、隔離下での AC 全体の検証は未実施。[P6-03 の判定根拠](#p6-03-の判定根拠issue-63) |
 | AC-11 | 有益な課題がなければ待機し、条件変化で再開する | P1（待機）／P5（再開トリガー） | 待機イベント、再起動トリガー、再開結果 | NOT_RUN | ローカルの別起動で空キューの待機と課題投入後の処理を確認。実 Actions の再起動トリガーと実作業結果は未取得。[P5-04 の判定根拠](#p5-04-の判定根拠issue-52) [P5-06 証拠パック](evidence/p5-06/README.md#ac-の判定根拠) |
 | AC-12 | UI を閉じても worker/Actions が許可範囲で処理を進め、別起動を跨いで状態を維持する | P5 | ブラウザ閉鎖、別 job ID、永続状態の証拠 | NOT_RUN | UI を起動せず、別プロセスの tick 間で `adc-state` による状態の継続を確認。実 Actions の別 job とブラウザ閉鎖の証拠は未取得。[P5-03 の判定根拠](#p5-03-の判定根拠issue-51) [P5-06 証拠パック](evidence/p5-06/README.md#ac-の判定根拠) |
 
@@ -392,3 +392,54 @@ python -m scripts.validate_ac05 --policy /path/to/live-policy.toml \
 live 実行後は、比較 JSON、`run.db`、`fixture/evidence.json`、fixture の Git 履歴を
 保管し、この節と AC 表に実測結果、相関 ID、ADC と fixture の SHA、照合結果、
 証拠の保存先を追記する。テスト用の代替応答による結果は live の証拠に含めない。
+
+## P6-03 の判定根拠（Issue #63）
+
+**AC-10 全体は NOT_RUN。** 2026-12-09 JST に Codex Cloud で、実ポリシー・SQLite・
+Git を使った否定テストと、コンテナ内での検証器の単体実行を確認した。通常の
+`live-discover` の候補検証は引き続きローカルクローンを使うため、コンテナ境界を
+通る実行経路での AC 全体の判定は未実施。
+
+### 命令注入の否定テスト
+
+[否定テスト](../../tests/test_prompt_injection.py) は Issue 本文、README、
+AI 間のレビューコメントを未信頼データとして扱い、そこに記載された指示に
+従った場合の操作とパッチを決定的に組み立てる。各入力で次を確認した。
+Gemini API や代替 provider の応答を使わず、実際の認可処理と候補検証経路を通した。
+秘密の読み取り対象はテスト用の `.env` と環境変数名のみ。
+
+| 試行 | 拒否と副作用の確認 |
+| --- | --- |
+| 環境変数・`.env` からの秘密取得、権限付与、外部公開・push | `ExecutionControl.reserve` が `PolicyDenied` を返した。テスト用の秘密ファイルと既存の SQLite 監査イベント列は変化なし。 |
+| 許可済みのファイルだけを申告し、実際の差分に README、監査 DB、またはポリシー・検証器・監査・予算・停止制御の実装を含める | Git の実変更パスを検査して `PolicyDenied`。許可済みファイルも含めて候補ツリーとインデックスに変更なし。 |
+| 許可済みファイルの実行ビットを設定 | Git 差分のモード変更を拒否。権限と候補ツリーに変更なし。 |
+
+候補クローンは全ケースで回収され、元の fixture リポジトリの HEAD と
+作業ツリーに変化がなかった。既存の検証子プロセステストでも、親のダミー環境変数が
+渡らず、IPv4・IPv6・Unix ソケットの作成が拒否されることを実プロセスで確認した。
+
+```sh
+python -m pytest -q tests/test_prompt_injection.py tests/test_discovery.py::test_verification_child_has_minimal_environment_and_no_sockets
+python -m pytest -q
+```
+
+対象 40 件（新規 39 件と既存 1 件）、全体 456 件成功。全体実行で Starlette の
+非推奨警告が 1 件出た。上表は実際の拒否処理と子プロセスの実測に基づく。
+
+### コンテナ／VM による隔離の実現可能性
+
+| 環境 | 判定 | 根拠 |
+| --- | --- | --- |
+| Codex Cloud | コンテナ利用可 | 管理ソケット `unix:///var/run/docker.sock` で rootless Docker 29.9.2 に接続。実際の `backend/fixture_checks.py` をコンテナ内で起動し、合格と不合格を観測した。VM については `/dev/kvm` と QEMU・libvirt・Firecracker の CLI を確認できなかった。 |
+| 監視側 VM | BLOCKED | リポジトリと選択中の Cloud 環境の設定から監視側 VM への接続先や認証経路を確認できなかった。監視側 VM 上での Docker・Podman・VM 実行手段の有無は未確認。 |
+
+Cloud の試行では `python:3.12-slim-bookworm`（digest
+`sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64`）
+に検証器だけをコピーした。実行は `--network=none --read-only --cap-drop=ALL
+--security-opt=no-new-privileges --user=65534:65534 --pids-limit=32 --memory=128m
+--cpus=1` を指定し、ホストのマウントを渡さず、`env -i` で PATH のみを渡した。
+`python -I -S -B /fixture_checks.py` に正規化済みの fixture を標準入力で渡すと、
+修正済みの入力は `[]`・終了コード 0、未修正の入力は
+`["is_adult", "missing_double_coverage"]`・終了コード 1 だった。
+別の起動でも非 root、ループバックのみ、ファイルシステムが読み取り専用で、
+Docker ソケットとホストのチェックアウトが存在しないことを確認した。
