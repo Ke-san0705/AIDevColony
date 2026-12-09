@@ -1,0 +1,96 @@
+[
+  {
+    "delivery_id": "missing-key",
+    "policy_overrides": {},
+    "invocations": [
+      {
+        "timestamp": "2026-12-09T08:43:52.451480+00:00",
+        "exit_code": 1,
+        "result": {
+          "mode": "live",
+          "error": "GeminiError"
+        },
+        "events": [
+          [
+            1,
+            "a50791a1-9286-4a2b-aaae-09deb40b90ba",
+            "budget.updated"
+          ],
+          [
+            2,
+            "abb2d428-9a3f-41e8-8c6b-7b56cedff77c",
+            "task.state.changed"
+          ]
+        ],
+        "refs": [
+          "refs/heads/main 14e0852387c1ab30876466c6c8d4b62ff88f01a8"
+        ],
+        "commits": [
+          "14e0852387c1ab30876466c6c8d4b62ff88f01a8"
+        ]
+      },
+      {
+        "timestamp": "2026-12-09T08:43:52.936593+00:00",
+        "exit_code": 1,
+        "result": {
+          "mode": "live",
+          "correlation_id": "missing-key",
+          "status": "waiting",
+          "reason": "delivery_incomplete"
+        },
+        "events": [
+          [
+            1,
+            "a50791a1-9286-4a2b-aaae-09deb40b90ba",
+            "budget.updated"
+          ],
+          [
+            2,
+            "abb2d428-9a3f-41e8-8c6b-7b56cedff77c",
+            "task.state.changed"
+          ]
+        ],
+        "refs": [
+          "refs/heads/main 14e0852387c1ab30876466c6c8d4b62ff88f01a8"
+        ],
+        "commits": [
+          "14e0852387c1ab30876466c6c8d4b62ff88f01a8"
+        ]
+      }
+    ]
+  },
+  {
+    "delivery_id": "limited",
+    "policy_overrides": {
+      "max_provider_calls_per_tick": 8
+    },
+    "invocations": [
+      {
+        "timestamp": "2026-12-09T08:43:53.421751+00:00",
+        "exit_code": 1,
+        "result": {
+          "mode": "live",
+          "correlation_id": "limited",
+          "status": "waiting",
+          "reason": "calls per tick limit reached"
+        },
+        "events": [],
+        "refs": [],
+        "commits": []
+      },
+      {
+        "timestamp": "2026-12-09T08:43:53.818551+00:00",
+        "exit_code": 1,
+        "result": {
+          "mode": "live",
+          "correlation_id": "limited",
+          "status": "waiting",
+          "reason": "calls per tick limit reached"
+        },
+        "events": [],
+        "refs": [],
+        "commits": []
+      }
+    ]
+  }
+]
