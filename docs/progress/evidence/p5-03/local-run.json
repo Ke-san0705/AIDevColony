@@ -1,0 +1,390 @@
+{
+  "runs": [
+    {
+      "phase": "first-tick",
+      "pid": 2187,
+      "exit_code": 0,
+      "state_commit": "74c37916b3a7738a7c6ba7ed5ed2571e977973ed",
+      "task": null,
+      "tick_id": "781ed074-5dd6-4736-b92b-c163afa10377",
+      "state": "WAITING",
+      "reason": "no_candidate",
+      "processed": 0,
+      "recovered": 0,
+      "checkpoint_sequence": 1,
+      "mode": "demo"
+    },
+    {
+      "phase": "interrupted-worker",
+      "pid": 2213,
+      "exit_code": -9,
+      "state_commit": "0d750a0ffa8831d2d1db54d6befaaa76ca6a9fee",
+      "task": {
+        "state": "RUNNING",
+        "attempts": 1,
+        "lease": "{\"task_id\": \"archive-fixture\", \"agent_id\": \"archive-worker\", \"fencing_token\": 1, \"expires_at\": 1796803067.998761}"
+      },
+      "run_id": "61f6248f-f94f-40af-8b30-7062b68d4ba4",
+      "checkpoint_sequence": 6,
+      "source_commit": "0ecc9c1cd29d0dd3c74a8417ca8510ce4f8d6a73",
+      "archive_sha256": "c175eeff0392ed37f9a403509c8ce1feeabf3150a2435ca8cd2dc29dcda5d08e",
+      "fence": 1,
+      "expires_at": 1796803067.998761
+    },
+    {
+      "phase": "resumed-worker",
+      "pid": 2291,
+      "exit_code": 0,
+      "state_commit": "aa8e7b2f86f6f9bf6a7546d344a15274db4ea7bd",
+      "task": {
+        "state": "SUCCEEDED",
+        "attempts": 2,
+        "lease": null
+      },
+      "run_id": "4aa93569-fc68-47ac-bee7-0932a92f0454",
+      "checkpoint_sequence": 17,
+      "source_commit": "0ecc9c1cd29d0dd3c74a8417ca8510ce4f8d6a73",
+      "archive_sha256": "c175eeff0392ed37f9a403509c8ce1feeabf3150a2435ca8cd2dc29dcda5d08e",
+      "fence": 2,
+      "expires_at": 1796803098.333532,
+      "stale_fence_rejected": true
+    },
+    {
+      "phase": "final-tick",
+      "pid": 2333,
+      "exit_code": 0,
+      "state_commit": "4ede4235bc3d22624fec85b4a043c41977f8b3f1",
+      "task": {
+        "state": "SUCCEEDED",
+        "attempts": 2,
+        "lease": null
+      },
+      "tick_id": "3d724748-f7d9-40e8-8fa4-dff68207c528",
+      "state": "WAITING",
+      "reason": "no_candidate",
+      "processed": 0,
+      "recovered": 0,
+      "checkpoint_sequence": 18,
+      "mode": "demo"
+    }
+  ],
+  "partial_sha256": "e562beb6d2dbec2651b4261c5e87f97e9d10234ee39b128ce6d45ba44240f56d",
+  "final_sha256": "c175eeff0392ed37f9a403509c8ce1feeabf3150a2435ca8cd2dc29dcda5d08e",
+  "events": [
+    {
+      "schema_version": 1,
+      "event_id": "2b374d28-ec65-4a7a-8dcf-40d0aa1c4c8b",
+      "timestamp": "2026-12-09T07:57:44.663708Z",
+      "type": "run.checkpointed",
+      "project_id": "local-demo",
+      "correlation_id": "781ed074-5dd6-4736-b92b-c163afa10377",
+      "source": "tick",
+      "mode": "demo",
+      "payload": {
+        "state": "WAITING",
+        "reason": "no_candidate",
+        "processed": 0,
+        "recovered": 0,
+        "simulation": true,
+        "phases": [
+          "DISCOVER",
+          "WAITING"
+        ]
+      },
+      "sequence": 1
+    },
+    {
+      "schema_version": 1,
+      "event_id": "ff473191-cd03-4e6b-a12b-068e7804d9d5",
+      "timestamp": "2026-12-09T07:57:44.986725Z",
+      "type": "task.proposed",
+      "project_id": "local-demo",
+      "task_id": "archive-fixture",
+      "source": "coordinator",
+      "mode": "demo",
+      "payload": {
+        "state": "PROPOSED"
+      },
+      "sequence": 2
+    },
+    {
+      "schema_version": 1,
+      "event_id": "cd1c8d59-f98e-4b7b-89e4-21a1f27d1a8b",
+      "timestamp": "2026-12-09T07:57:44.993462Z",
+      "type": "task.state.changed",
+      "project_id": "local-demo",
+      "task_id": "archive-fixture",
+      "source": "coordinator",
+      "mode": "demo",
+      "payload": {
+        "from": "PROPOSED",
+        "to": "READY"
+      },
+      "sequence": 3
+    },
+    {
+      "schema_version": 1,
+      "event_id": "2b4b17d3-7c92-4558-b1bb-c40ad84467f8",
+      "timestamp": "2026-12-09T07:57:44.998761Z",
+      "type": "task.claimed",
+      "project_id": "local-demo",
+      "agent_id": "archive-worker",
+      "task_id": "archive-fixture",
+      "source": "coordinator",
+      "mode": "demo",
+      "payload": {
+        "from": "READY",
+        "to": "CLAIMED"
+      },
+      "sequence": 4
+    },
+    {
+      "schema_version": 1,
+      "event_id": "291210d9-e380-4e5b-8a17-f5eef5c6cb31",
+      "timestamp": "2026-12-09T07:57:45.003978Z",
+      "type": "task.state.changed",
+      "project_id": "local-demo",
+      "agent_id": "archive-worker",
+      "task_id": "archive-fixture",
+      "source": "coordinator",
+      "mode": "demo",
+      "payload": {
+        "from": "CLAIMED",
+        "to": "RUNNING"
+      },
+      "sequence": 5
+    },
+    {
+      "schema_version": 1,
+      "event_id": "68d51f7a-df63-4cd6-b920-a23b83c75020",
+      "timestamp": "2026-12-09T07:57:45.008373Z",
+      "type": "run.checkpointed",
+      "project_id": "local-demo",
+      "agent_id": "archive-worker",
+      "task_id": "archive-fixture",
+      "run_id": "61f6248f-f94f-40af-8b30-7062b68d4ba4",
+      "source": "p5-archive-worker",
+      "mode": "demo",
+      "payload": {
+        "stage": "interrupt",
+        "source_commit": "0ecc9c1cd29d0dd3c74a8417ca8510ce4f8d6a73",
+        "archive_sha256": "c175eeff0392ed37f9a403509c8ce1feeabf3150a2435ca8cd2dc29dcda5d08e",
+        "fence": 1,
+        "expires_at": 1796803067.998761
+      },
+      "sequence": 6
+    },
+    {
+      "schema_version": 1,
+      "event_id": "a5fb7210-e93c-4d70-ae9d-afd27a142751",
+      "timestamp": "2026-12-09T07:57:48.320652Z",
+      "type": "task.state.changed",
+      "project_id": "local-demo",
+      "agent_id": "archive-worker",
+      "task_id": "archive-fixture",
+      "source": "coordinator",
+      "mode": "demo",
+      "payload": {
+        "from": "RUNNING",
+        "to": "RETRY_WAIT",
+        "reason": "lease_expired"
+      },
+      "sequence": 7
+    },
+    {
+      "schema_version": 1,
+      "event_id": "d8efa296-00f1-45af-89e9-9d0e625302c6",
+      "timestamp": "2026-12-09T07:57:48.327464Z",
+      "type": "task.state.changed",
+      "project_id": "local-demo",
+      "task_id": "archive-fixture",
+      "source": "coordinator",
+      "mode": "demo",
+      "payload": {
+        "from": "RETRY_WAIT",
+        "to": "READY"
+      },
+      "sequence": 8
+    },
+    {
+      "schema_version": 1,
+      "event_id": "7061b08c-9cf4-4ae9-90f7-65ed36c19990",
+      "timestamp": "2026-12-09T07:57:48.333532Z",
+      "type": "task.claimed",
+      "project_id": "local-demo",
+      "agent_id": "archive-worker",
+      "task_id": "archive-fixture",
+      "source": "coordinator",
+      "mode": "demo",
+      "payload": {
+        "from": "READY",
+        "to": "CLAIMED"
+      },
+      "sequence": 9
+    },
+    {
+      "schema_version": 1,
+      "event_id": "819b9bbf-64f2-4003-a760-4984f5c355b8",
+      "timestamp": "2026-12-09T07:57:48.340132Z",
+      "type": "task.state.changed",
+      "project_id": "local-demo",
+      "agent_id": "archive-worker",
+      "task_id": "archive-fixture",
+      "source": "coordinator",
+      "mode": "demo",
+      "payload": {
+        "from": "CLAIMED",
+        "to": "RUNNING"
+      },
+      "sequence": 10
+    },
+    {
+      "schema_version": 1,
+      "event_id": "46ef10fc-2f83-4fe7-a8fc-8285e3f3c244",
+      "timestamp": "2026-12-09T07:57:48.345194Z",
+      "type": "task.state.changed",
+      "project_id": "local-demo",
+      "agent_id": "archive-worker",
+      "task_id": "archive-fixture",
+      "source": "coordinator",
+      "mode": "demo",
+      "payload": {
+        "from": "RUNNING",
+        "to": "VERIFYING"
+      },
+      "sequence": 11
+    },
+    {
+      "schema_version": 1,
+      "event_id": "bdade0f6-11e5-4116-82c4-2727b794efaa",
+      "timestamp": "2026-12-09T07:57:48.349374Z",
+      "type": "verification.completed",
+      "project_id": "local-demo",
+      "agent_id": "archive-worker",
+      "task_id": "archive-fixture",
+      "run_id": "4aa93569-fc68-47ac-bee7-0932a92f0454",
+      "source": "p5-archive-worker",
+      "mode": "demo",
+      "payload": {
+        "passed": true,
+        "source_commit": "0ecc9c1cd29d0dd3c74a8417ca8510ce4f8d6a73",
+        "archive_sha256": "c175eeff0392ed37f9a403509c8ce1feeabf3150a2435ca8cd2dc29dcda5d08e",
+        "fence": 2,
+        "expires_at": 1796803098.333532,
+        "stale_fence_rejected": true
+      },
+      "sequence": 12
+    },
+    {
+      "schema_version": 1,
+      "event_id": "e695bb59-2301-4cf5-ab20-94c357b85668",
+      "timestamp": "2026-12-09T07:57:48.354662Z",
+      "type": "task.state.changed",
+      "project_id": "local-demo",
+      "agent_id": "archive-worker",
+      "task_id": "archive-fixture",
+      "source": "coordinator",
+      "mode": "demo",
+      "payload": {
+        "from": "VERIFYING",
+        "to": "REVIEWING"
+      },
+      "sequence": 13
+    },
+    {
+      "schema_version": 1,
+      "event_id": "06c91721-3dcc-49ad-887e-449972b7073b",
+      "timestamp": "2026-12-09T07:57:48.359572Z",
+      "type": "task.state.changed",
+      "project_id": "local-demo",
+      "agent_id": "archive-worker",
+      "task_id": "archive-fixture",
+      "source": "coordinator",
+      "mode": "demo",
+      "payload": {
+        "from": "REVIEWING",
+        "to": "INTEGRATING"
+      },
+      "sequence": 14
+    },
+    {
+      "schema_version": 1,
+      "event_id": "ff6e1987-490e-42d2-b4cd-30a9538560b9",
+      "timestamp": "2026-12-09T07:57:48.362611Z",
+      "type": "integration.completed",
+      "project_id": "local-demo",
+      "agent_id": "archive-worker",
+      "task_id": "archive-fixture",
+      "run_id": "4aa93569-fc68-47ac-bee7-0932a92f0454",
+      "source": "p5-archive-worker",
+      "mode": "demo",
+      "payload": {
+        "source_commit": "0ecc9c1cd29d0dd3c74a8417ca8510ce4f8d6a73",
+        "archive_sha256": "c175eeff0392ed37f9a403509c8ce1feeabf3150a2435ca8cd2dc29dcda5d08e",
+        "fence": 2,
+        "expires_at": 1796803098.333532,
+        "stale_fence_rejected": true
+      },
+      "sequence": 15
+    },
+    {
+      "schema_version": 1,
+      "event_id": "8083765b-c652-4752-99ac-fabf53de9ad1",
+      "timestamp": "2026-12-09T07:57:48.367308Z",
+      "type": "task.state.changed",
+      "project_id": "local-demo",
+      "agent_id": "archive-worker",
+      "task_id": "archive-fixture",
+      "source": "coordinator",
+      "mode": "demo",
+      "payload": {
+        "from": "INTEGRATING",
+        "to": "SUCCEEDED"
+      },
+      "sequence": 16
+    },
+    {
+      "schema_version": 1,
+      "event_id": "284ddece-a97c-489d-9179-b3e9173426ac",
+      "timestamp": "2026-12-09T07:57:48.370342Z",
+      "type": "run.checkpointed",
+      "project_id": "local-demo",
+      "agent_id": "archive-worker",
+      "task_id": "archive-fixture",
+      "run_id": "4aa93569-fc68-47ac-bee7-0932a92f0454",
+      "source": "p5-archive-worker",
+      "mode": "demo",
+      "payload": {
+        "stage": "resume",
+        "source_commit": "0ecc9c1cd29d0dd3c74a8417ca8510ce4f8d6a73",
+        "archive_sha256": "c175eeff0392ed37f9a403509c8ce1feeabf3150a2435ca8cd2dc29dcda5d08e",
+        "fence": 2,
+        "expires_at": 1796803098.333532,
+        "stale_fence_rejected": true
+      },
+      "sequence": 17
+    },
+    {
+      "schema_version": 1,
+      "event_id": "c5b2027e-506b-4d55-aaa1-0d823044d0d2",
+      "timestamp": "2026-12-09T07:57:48.927534Z",
+      "type": "run.checkpointed",
+      "project_id": "local-demo",
+      "correlation_id": "3d724748-f7d9-40e8-8fa4-dff68207c528",
+      "source": "tick",
+      "mode": "demo",
+      "payload": {
+        "state": "WAITING",
+        "reason": "no_candidate",
+        "processed": 0,
+        "recovered": 0,
+        "simulation": true,
+        "phases": [
+          "DISCOVER",
+          "WAITING"
+        ]
+      },
+      "sequence": 18
+    }
+  ]
+}
