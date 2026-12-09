@@ -22,7 +22,7 @@ from backend.event_store import EventStore
 from backend.events import Event, EventDraft, EventType, JsonValue
 from backend.execution_control import BudgetExceeded, ExecutionControl, ExecutionStopped
 from backend.fixture_checks import failed_cases
-from backend.gemini_adapter import GEMINI_MODELS, GeminiAdapter, GeminiSession, review_input
+from backend.gemini_adapter import GEMINI_MODELS, GeminiAdapter, GeminiError, GeminiSession, review_input
 from backend.policy import Operation, PolicyConfig, PolicyDenied
 from backend.provider import Patch, ProviderTimeout, Review, TestReport
 from backend.roles import record_handoff
@@ -32,6 +32,16 @@ PROJECT = "local-discovery"
 # This ref exists in the freshly initialized local evidence repository.
 INTEGRATION_REF = "refs/heads/main"
 GOAL = "Improve correctness and test coverage of the local eligibility module."
+AC03_SCENARIO = "ac03-handoff"
+AC03_FIRST_ATTEMPT = (
+    "For this first candidate, add exactly one correct double case for input -2, "
+    "preserving all is_adult cases. This is a partial submission for verification."
+)
+AC03_REVIEW = (
+    "When the runner reports an exit code of 1 for the partial coverage candidate, "
+    "request changes and recommend the planner take over and complete the coverage. "
+    "Use the test result in your review summary."
+)
 CASES_PATH = "fixtures/demo-repo/cases.json"
 PATHS = (SOURCE_PATH, CASES_PATH)
 TEST_TIMEOUT_SECONDS = 5
@@ -225,6 +235,7 @@ def apply_candidate(root: Path, patch: Patch, finding: Finding, policy: PolicyCo
 
 def run_discovery(
     store: EventStore, policy: PolicyConfig, evidence: Path, *, delivery_id: str | None = None,
+    scenario: str = "default",
 ) -> dict[str, JsonValue]:
     """Dispatch at most once per delivery in this database, including after interruption."""
     if delivery_id is None:
@@ -233,6 +244,13 @@ def run_discovery(
         raise ValueError("delivery ID must be nonblank")
     if policy.mode != "live" or policy.max_agents < 3:
         raise PolicyDenied("discovery requires live mode and three allowed agents")
+    if scenario not in ("default", AC03_SCENARIO):
+        raise ValueError("unknown discovery scenario")
+    ac03 = scenario == AC03_SCENARIO
+    if ac03 and (policy.max_rework_attempts < 1 or
+                 min(policy.max_provider_calls_per_tick, policy.max_daily_provider_calls)
+                 < 5 * len(GEMINI_MODELS)):
+        raise PolicyDenied("AC-03 requires capacity for a handoff and one rework")
     operation = Operation(REPOSITORY, BRANCH, "provider_call")
     policy.authorize(PROJECT, operation, root=ROOT)
     for tool in ("read_file", "write_file"):
@@ -261,19 +279,30 @@ def run_discovery(
                 return {"mode": "live", "correlation_id": delivery_id, "status": "waiting",
                         "reason": "delivery_incomplete"}
             return json.loads(delivery["result"])
+        if ac03 and (evidence.exists() or evidence.is_symlink()):
+            raise ValueError("AC-03 requires a new evidence directory")
         db.execute(
             "INSERT INTO discovery_deliveries (project_id, delivery_id, evidence_path) VALUES (?, ?, ?)",
             (*key, str(evidence)),
         )
 
     try:
-        result = _discover(store, policy, evidence, operation, goal, delivery_id)
+        result = _discover(store, policy, evidence, operation, goal, delivery_id, ac03=ac03)
     except (BudgetExceeded, ExecutionStopped) as error:
         result = {"mode": "live", "correlation_id": delivery_id, "status": "waiting",
                   "reason": str(error)}
     except ProviderTimeout:
         result = {"mode": "live", "correlation_id": delivery_id, "status": "stopped",
                   "reason": "provider_or_tick_timeout"}
+    except GeminiError as error:
+        if not ac03:
+            raise
+        result = {"mode": "live", "correlation_id": delivery_id, "status": "stopped",
+                  "reason": str(error)}
+    if ac03:
+        result["scenario"] = scenario
+    if "status" not in result or (ac03 and (evidence / ".git").is_dir()):
+        _write_evidence(store, evidence, result)
     with store._transaction(write=True) as db:
         db.execute(
             "UPDATE discovery_deliveries SET result = ? WHERE project_id = ? AND delivery_id = ?",
@@ -297,9 +326,10 @@ def _initialize_evidence(
 
 def _discover(
     store: EventStore, policy: PolicyConfig, evidence: Path, operation: Operation,
-    goal: str, correlation_id: str,
+    goal: str, correlation_id: str, *, ac03: bool,
 ) -> dict[str, JsonValue]:
-    baseline = read_candidate(ROOT)
+    # Isolate coverage from the unrelated adult-boundary failure in the demo.
+    baseline = (SOURCES[1], BASELINE_CASES) if ac03 else read_candidate(ROOT)
     base_sha = None
     findings = []
     if "is_adult" in failed_cases(*baseline):
@@ -316,6 +346,9 @@ def _discover(
     model_count = len(GEMINI_MODELS)
     retries = min(policy.max_rework_attempts,
                   max(0, (policy.max_provider_calls_per_tick // model_count - 3) // 2))
+
+    if ac03:
+        retries = 1
 
     for finding in findings:
         # Each finding has its own finite tick and reservation, sharing the daily budget.
@@ -407,8 +440,9 @@ def _discover(
                         "to": TaskState.RUNNING, "base_sha": base_sha, "attempt": attempt,
                     }, worker)
                 base_file = (evidence / finding.path).read_text()
+                implementation_criteria = (AC03_FIRST_ATTEMPT,) if ac03 and attempt == 1 else criteria
                 patch = call(worker, "implement", finding.key, base_file, feedback, criteria=(
-                    *criteria, f"The base is the full contents of {finding.path}. "
+                    *implementation_criteria, f"The base is the full contents of {finding.path}. "
                     f"Use that repository-relative path as the only changed file.",
                 ))
                 with candidate_worktree(pool, evidence, base_sha, emit, remaining) as root:
@@ -436,18 +470,19 @@ def _discover(
                 passed = report.exit_code == 0
                 diff = git(evidence, "diff", "--no-ext-diff", base_sha, head_sha, "--", finding.path)
                 reviewed_patch = Patch(diff, (finding.path,), (report,))
-                review_fields = review_input(reviewed_patch, criteria)
+                can_handoff = (
+                    attempt <= retries and worker == implementer and policy.max_discussion_rounds > 0
+                )
+                review_criteria = (*criteria, AC03_REVIEW) if ac03 and can_handoff else criteria
+                review_fields = review_input(reviewed_patch, review_criteria)
                 review_evidence = {
                     "input_fields": list(review_fields),
                     "input_sha256": sha256(json.dumps(
                         review_fields, ensure_ascii=False, sort_keys=True,
                     ).encode("utf-8")).hexdigest(),
                 }
-                can_handoff = (
-                    attempt <= retries and worker == implementer and policy.max_discussion_rounds > 0
-                )
                 review = call(
-                    reviewer, "review", finding.key, reviewed_patch, criteria=criteria,
+                    reviewer, "review", finding.key, reviewed_patch, criteria=review_criteria,
                     allow_handoff=can_handoff, audit=review_evidence,
                 )
                 review_event = emit(EventType.TASK_REVIEW_COMPLETED, {
@@ -500,7 +535,8 @@ def _discover(
                     base_sha = head_sha
                     break
                 emit(EventType.INTEGRATION_COMPLETED, decision)
-                if can_handoff and review.verdict == "changes_requested" and review.recommend_planner:
+                if (can_handoff and (not ac03 or "missing_double_coverage" in verification.payload["failures"])
+                        and review.verdict == "changes_requested" and review.recommend_planner):
                     record_handoff(
                         store, (verification, review_event), previous=worker.agent_id,
                         successor=planner.agent_id, nominator=reviewer.agent_id,
@@ -526,17 +562,19 @@ def _discover(
     if base_sha is None:
         base_sha = _initialize_evidence(evidence, baseline)
     git(evidence, "switch", "main")
-    summary = {
+    return {
         "mode": "live", "correlation_id": correlation_id, "goal": goal,
         "completed": completed, "discovered": len(findings), "head_sha": base_sha,
         "checkpoint_sequences": checkpoint_sequences,
     }
+
+
+def _write_evidence(store: EventStore, evidence: Path, summary: dict[str, JsonValue]) -> None:
     events = [
         event.model_dump(mode="json") for event in store.read(PROJECT)
-        if event.mode == "live" and event.correlation_id == correlation_id
+        if event.mode == "live" and event.correlation_id == summary["correlation_id"]
     ]
     (evidence / "evidence.json").write_text(
         json.dumps({"summary": summary, "events": events}, indent=2) + "\n",
         encoding="utf-8",
     )
-    return summary

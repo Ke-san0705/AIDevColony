@@ -545,3 +545,61 @@ def test_live_tick_stops_while_waiting_for_worktree_lock(tmp_path):
         assert connection.execute(
             "SELECT active FROM execution_reservations",
         ).fetchall() == [(0,)]
+
+
+def test_ac03_scenario_hands_off_failed_coverage_candidate(tmp_path, monkeypatch):
+    class CoverageGemini(ScriptedGemini):
+        def __init__(self, session):
+            self.role = session.assigned_role or session.role
+
+        def implement(self, agent, task, base, feedback, *, criteria, timeout_seconds):
+            assert self.role == "implementer"
+            assert task == discovery.COVERAGE.key
+            assert (feedback is None) == (discovery.AC03_FIRST_ATTEMPT in criteria)
+            if feedback is None:
+                assert agent == "live-implementer"
+                partial = base.replace("\n]", ',\n  ["double", -2, -4]\n]')
+                return self.result(patch_for(discovery.CASES_PATH, base, partial))
+            assert agent == "live-planner"
+            return super().implement(agent, task, base, feedback,
+                                     criteria=criteria, timeout_seconds=timeout_seconds)
+
+        def review(self, agent, task, candidate, *, criteria, timeout_seconds, allow_handoff=False):
+            if candidate.test_results[0].exit_code == 1:
+                assert allow_handoff
+                assert discovery.AC03_REVIEW in criteria
+                return self.result(Review("changes_requested", "Coverage missing.", recommend_planner=True))
+            assert not allow_handoff
+            return super().review(agent, task, candidate, criteria=criteria, timeout_seconds=timeout_seconds)
+
+    monkeypatch.setattr(discovery, "GeminiAdapter", CoverageGemini)
+    policy = load_policy(discovery.ROOT / "fixtures/ac03-handoff/live-policy.toml")
+    store = EventStore(tmp_path / "run.db", reduce_tick)
+    evidence = tmp_path / "evidence"
+    result = discovery.run_discovery(store, policy, evidence, scenario=discovery.AC03_SCENARIO)
+    assert result["completed"] == ["double-coverage"]
+    events = [event for event in store.read(discovery.PROJECT)
+              if event.correlation_id == result["correlation_id"]]
+    assert json.loads((evidence / "evidence.json").read_text()) == {
+        "summary": result, "events": [event.model_dump(mode="json") for event in events],
+    }
+    assert {event.correlation_id for event in events} == {result["correlation_id"]}
+    assert len({event.run_id for event in events}) == 1
+    failure = next(event for event in events if event.type == "verification.completed"
+                   and event.payload["attempt"] == 1)
+    assert failure.payload["failures"] == ["missing_double_coverage"]
+    recommendation, decision, handoff = [
+        event for event in events if event.source == "role_assignment" and event.type != "discussion.started"
+    ]
+    assert (recommendation.type, decision.type, handoff.type) == (
+        "message.recorded", "decision.made", "agent.role.changed",
+    )
+    assert recommendation.agent_id == "live-reviewer"
+    assert recommendation.payload["intent"] == "PROPOSE_ROLE"
+    followup = next(event for event in events if event.sequence > handoff.sequence
+                    and event.payload.get("operation") == "implement")
+    assert failure.sequence < recommendation.sequence < decision.sequence < handoff.sequence < followup.sequence
+    assert failure.event_id in recommendation.payload["evidence_refs"]
+    assert followup.agent_id == handoff.payload["to_agent_id"] == "live-planner"
+    assert discovery.git(evidence, "rev-parse", "attempt/double-coverage/1") == failure.payload["test_sha"]
+    assert discovery.git(evidence, "rev-parse", "attempt/double-coverage/2") == result["head_sha"]
