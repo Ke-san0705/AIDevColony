@@ -101,6 +101,29 @@ python -m backend live-discover --db discovery.db --policy /path/to/live-policy.
 制限による `waiting` または `stopped` は終了コード 1 を返す。実行をやり直す場合は
 既存の証拠と予約状態を確認してから、新しい ID と証拠ディレクトリを指定する。
 
+### 同一 run の再配信検証（P7-02 / AC-05）
+
+マージ後、監視側（Muse）の VM で、上記の live-discover 用ポリシーを使って実行する。
+`GEMINI_API_KEY` は環境変数で注入し、`--output` には親ディレクトリが存在する新規パスを指定する。
+
+```sh
+python -m scripts.validate_ac05 --policy /path/to/live-policy.toml \
+  --output /path/to/new/ac05-evidence
+```
+
+初回に全課題の完了、Gemini の利用記録、承認済みの Git 統合を確認してから、同じ引数で
+再配信する。採取中は同じ DB と fixture Git に別のプロセスから書き込まない。
+`result.json` の `matching` でイベント列（sequence・ID・種別）、ref 名と SHA、
+コミット SHA 列、統合イベント、`tool.completed` の provider 利用記録、CLI サマリーの
+一致を確認できる。照合元は `before.json` と `after.json`、CLI の結果は
+`initial.json` と `redelivery.json` に保存する。
+
+終了コード 0 は全項目一致（`PASS`）、1 は差分あり（`FAIL`）、2 は初回成功や再配信の
+確認ができなかった場合（`NOT_RUN`）。監視側は実 API の実行結果と出力ディレクトリを保管し、
+[VALIDATION.md](docs/progress/VALIDATION.md#p6-02-の判定根拠) に根拠を記録する。
+全項目が一致した実測で AC-05 を `PASS` に更新する。実 API 成功後の再配信まで確認できない
+場合は、理由を記録し AC-05 を `NOT_RUN` のままとする。
+
 ### 比較実験（P6-04）
 
 比較実験は同じコマンドに `--scenario comparison` を追加して実行する。

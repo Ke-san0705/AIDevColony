@@ -47,7 +47,12 @@ def deliver(command, log):
     result = subprocess.run(
         command, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
     )
-    summary = json.loads(result.stdout) if result.stdout.strip() else None
+    try:
+        summary = json.loads(result.stdout)
+    except ValueError:
+        summary = None
+    if not isinstance(summary, dict):
+        summary = None
     write_json(log, {"exit_code": result.returncode, "summary": summary})
     return result.returncode, summary or {}
 
@@ -60,12 +65,26 @@ def validate(directory, policy, delivery_id, report):
         "--policy", str(policy), "--evidence", str(evidence), "--delivery-id", delivery_id,
     ]
     first_code, first = deliver(command, directory / "initial.json")
-    if (first_code != 0 or first.get("mode") != "live" or first.get("correlation_id") != delivery_id
-            or not first.get("completed")):
+    completed = first.get("completed")
+    head_sha = first.get("head_sha")
+    if (
+        first_code != 0 or first.get("mode") != "live" or first.get("correlation_id") != delivery_id
+        or "status" in first or not isinstance(completed, list) or not completed
+        or not all(isinstance(task, str) for task in completed)
+        or len(set(completed)) != len(completed) or len(completed) != first.get("discovered")
+        or not isinstance(head_sha, str)
+    ):
         return "NOT_RUN", "No successful live discovery with completed tasks"
 
     before = snapshot(db, evidence)
     write_json(directory / "before.json", before)
+    approved = {
+        event["task_id"] for event in before["integrations"]
+        if event["project_id"] == PROJECT and event["mode"] == "live"
+        and event["correlation_id"] == delivery_id
+        and event["payload"].get("decision") == "approved"
+        and event["payload"].get("head_sha") in before["commits"]
+    }
     if (
         not before["provider_calls"]
         or not all(
@@ -76,13 +95,9 @@ def validate(directory, policy, delivery_id, report):
             and isinstance(event["payload"].get("usage"), dict)
             for event in before["provider_calls"]
         )
-        or not any(
-            event["mode"] == "live" and event["correlation_id"] == delivery_id
-            and event["payload"].get("decision") == "approved"
-            for event in before["integrations"]
-        )
-        or f'refs/heads/main {first["head_sha"]}' not in before["refs"]
-        or first["head_sha"] not in before["commits"]
+        or approved != set(completed)
+        or f"refs/heads/main {head_sha}" not in before["refs"]
+        or head_sha not in before["commits"]
     ):
         return "NOT_RUN", "Initial run lacks Gemini usage or approved Git integration evidence"
 
@@ -94,8 +109,8 @@ def validate(directory, policy, delivery_id, report):
     report["counts"] = {name: [len(before[name]), len(after[name])] for name in before}
     if not all(report["matching"][name] for name in before):
         return "FAIL", "Redelivery changed the recorded effects"
-    if replay_code != 0:
-        return "NOT_RUN", "Redelivery did not complete successfully"
+    if replay_code != 0 or not replay:
+        return "NOT_RUN", "Redelivery did not return a usable summary"
     if not report["matching"]["summary"]:
         return "FAIL", "Redelivery returned a different summary"
     return "PASS", "Redelivery returned the saved summary with identical evidence"
@@ -114,7 +129,7 @@ def main():
     except OSError as error:
         parser.error(str(error))
 
-    delivery_id = f"p6-02-{uuid4()}"
+    delivery_id = f"p7-02-{uuid4()}"
     report = {
         "correlation_id": delivery_id,
         "started_at_utc": datetime.now(UTC).isoformat(),
