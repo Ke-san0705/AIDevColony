@@ -1,0 +1,735 @@
+{
+  "runs": [
+    {
+      "phase": "empty",
+      "pid": 848,
+      "exit_code": 0,
+      "state_commit": "6e1108f576282874a969a196dd2115b25dd846d5",
+      "project": "RUNNING",
+      "task": null,
+      "result": {
+        "tick_id": "8b96dc5a-eeaf-4303-be80-8abf0f4b2161",
+        "state": "WAITING",
+        "reason": "no_candidate",
+        "processed": 0,
+        "recovered": 0,
+        "checkpoint_sequence": 1,
+        "mode": "demo"
+      },
+      "sequences": [
+        1
+      ]
+    },
+    {
+      "phase": "still-empty",
+      "pid": 875,
+      "exit_code": 0,
+      "state_commit": "bd670679cef34253a35df163f8f586c28a357673",
+      "project": "RUNNING",
+      "task": null,
+      "result": {
+        "tick_id": "fa4902ea-cf73-478b-81b7-0b121f9f4f36",
+        "state": "WAITING",
+        "reason": "no_candidate",
+        "processed": 0,
+        "recovered": 0,
+        "checkpoint_sequence": 2,
+        "mode": "demo"
+      },
+      "sequences": [
+        2
+      ]
+    },
+    {
+      "phase": "submit",
+      "pid": 940,
+      "exit_code": 0,
+      "state_commit": "6656c984b6cdedde353b4ada8f6ff8244d29cb9f",
+      "project": "RUNNING",
+      "task": {
+        "state": "READY",
+        "attempts": 0,
+        "lease": null
+      },
+      "result": null,
+      "sequences": [
+        3,
+        4
+      ]
+    },
+    {
+      "phase": "after-input",
+      "pid": 1021,
+      "exit_code": 0,
+      "state_commit": "0cf104d6c0493c83ba512dd6130e096dd0bcfdde",
+      "project": "RUNNING",
+      "task": {
+        "state": "SUCCEEDED",
+        "attempts": 1,
+        "lease": null
+      },
+      "result": {
+        "tick_id": "5af509b5-e019-4d1e-bacd-ad6e733bae16",
+        "state": "WAITING",
+        "reason": "no_candidate",
+        "processed": 1,
+        "recovered": 0,
+        "checkpoint_sequence": 12,
+        "mode": "demo"
+      },
+      "sequences": [
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12
+      ]
+    },
+    {
+      "phase": "stop",
+      "pid": 1062,
+      "exit_code": 0,
+      "state_commit": "cb35e99a6f9801b525bb74f2a50024b6adc2aa1e",
+      "project": "STOPPED",
+      "task": {
+        "state": "SUCCEEDED",
+        "attempts": 1,
+        "lease": null
+      },
+      "result": {
+        "schema_version": 1,
+        "event_id": "19903d6c-a984-4f20-b237-308280e7ef67",
+        "timestamp": "2026-12-09T08:42:09.768252Z",
+        "type": "system.paused",
+        "project_id": "local-demo",
+        "agent_id": null,
+        "task_id": null,
+        "run_id": null,
+        "correlation_id": null,
+        "source": "local_operator",
+        "mode": "demo",
+        "payload": {
+          "command": "stop",
+          "from": "RUNNING",
+          "to": "STOPPED"
+        },
+        "sequence": 13
+      },
+      "sequences": [
+        13
+      ]
+    },
+    {
+      "phase": "submit-while-stopped",
+      "pid": 1102,
+      "exit_code": 0,
+      "state_commit": "93ea382f6390f7b9f64b91de0160d5ebb086400d",
+      "project": "STOPPED",
+      "task": {
+        "state": "SUCCEEDED",
+        "attempts": 1,
+        "lease": null
+      },
+      "result": null,
+      "sequences": [
+        14,
+        15
+      ]
+    },
+    {
+      "phase": "stopped-first",
+      "pid": 1142,
+      "exit_code": 0,
+      "state_commit": "77cd01ed0b5f6bfd748d7370cdcbe073625460f5",
+      "project": "STOPPED",
+      "task": {
+        "state": "READY",
+        "attempts": 0,
+        "lease": null
+      },
+      "result": {
+        "tick_id": "6858e95e-dcbd-4f8e-973a-b0a0fd2613b2",
+        "state": "DISCOVER",
+        "reason": "project_inactive",
+        "processed": 0,
+        "recovered": 0,
+        "checkpoint_sequence": 16,
+        "mode": "demo"
+      },
+      "sequences": [
+        16
+      ]
+    },
+    {
+      "phase": "stopped-again",
+      "pid": 1182,
+      "exit_code": 0,
+      "state_commit": "cbb11ffca8feb856d2d3cf3d3ff39ccb26fdd82b",
+      "project": "STOPPED",
+      "task": {
+        "state": "READY",
+        "attempts": 0,
+        "lease": null
+      },
+      "result": {
+        "tick_id": "f4e7bc89-ff55-4a5d-84b7-ba492dc05dca",
+        "state": "DISCOVER",
+        "reason": "project_inactive",
+        "processed": 0,
+        "recovered": 0,
+        "checkpoint_sequence": 17,
+        "mode": "demo"
+      },
+      "sequences": [
+        17
+      ]
+    },
+    {
+      "phase": "admission-probe",
+      "pid": 1222,
+      "exit_code": 0,
+      "state_commit": "1e8713c232be108461db512e782554973b1631ac",
+      "project": "STOPPED",
+      "task": {
+        "state": "READY",
+        "attempts": 0,
+        "lease": null
+      },
+      "result": {
+        "claim": null,
+        "reserve": "ExecutionStopped"
+      },
+      "sequences": []
+    },
+    {
+      "phase": "resume",
+      "pid": 1262,
+      "exit_code": 0,
+      "state_commit": "e4479bcb3aa1c817e44193e7a5c603b22984d61b",
+      "project": "RUNNING",
+      "task": {
+        "state": "READY",
+        "attempts": 0,
+        "lease": null
+      },
+      "result": {
+        "schema_version": 1,
+        "event_id": "c9f4cc3e-0eca-40fe-8ec2-c7ca35caaa30",
+        "timestamp": "2026-12-09T08:42:11.994187Z",
+        "type": "system.resumed",
+        "project_id": "local-demo",
+        "agent_id": null,
+        "task_id": null,
+        "run_id": null,
+        "correlation_id": null,
+        "source": "local_operator",
+        "mode": "demo",
+        "payload": {
+          "command": "resume",
+          "from": "STOPPED",
+          "to": "RUNNING"
+        },
+        "sequence": 18
+      },
+      "sequences": [
+        18
+      ]
+    },
+    {
+      "phase": "after-resume",
+      "pid": 1321,
+      "exit_code": 0,
+      "state_commit": "66ed254c3436520079a33b83a943896ac3d80a06",
+      "project": "RUNNING",
+      "task": {
+        "state": "SUCCEEDED",
+        "attempts": 1,
+        "lease": null
+      },
+      "result": {
+        "tick_id": "9c0801c9-c9bc-4618-abe0-0b1514bc13ca",
+        "state": "WAITING",
+        "reason": "no_candidate",
+        "processed": 1,
+        "recovered": 0,
+        "checkpoint_sequence": 26,
+        "mode": "demo"
+      },
+      "sequences": [
+        19,
+        20,
+        21,
+        22,
+        23,
+        24,
+        25,
+        26
+      ]
+    }
+  ],
+  "owned_process": {
+    "pid": 1061,
+    "alive_before_stop_at": "2026-12-09T08:42:09.522393+00:00",
+    "reaped_at": "2026-12-09T08:42:09.872904+00:00",
+    "exit_code": 0
+  },
+  "events": [
+    {
+      "schema_version": 1,
+      "event_id": "6205b06d-87f8-4033-9803-245249e0e676",
+      "timestamp": "2026-12-09T08:42:07.889399Z",
+      "type": "run.checkpointed",
+      "project_id": "local-demo",
+      "correlation_id": "8b96dc5a-eeaf-4303-be80-8abf0f4b2161",
+      "source": "tick",
+      "mode": "demo",
+      "payload": {
+        "state": "WAITING",
+        "reason": "no_candidate",
+        "processed": 0,
+        "recovered": 0,
+        "simulation": true,
+        "phases": [
+          "DISCOVER",
+          "WAITING"
+        ]
+      },
+      "sequence": 1
+    },
+    {
+      "schema_version": 1,
+      "event_id": "0953ec0f-b9c1-4146-be9a-fc04676d5d28",
+      "timestamp": "2026-12-09T08:42:08.518721Z",
+      "type": "run.checkpointed",
+      "project_id": "local-demo",
+      "correlation_id": "fa4902ea-cf73-478b-81b7-0b121f9f4f36",
+      "source": "tick",
+      "mode": "demo",
+      "payload": {
+        "state": "WAITING",
+        "reason": "no_candidate",
+        "processed": 0,
+        "recovered": 0,
+        "simulation": true,
+        "phases": [
+          "DISCOVER",
+          "WAITING"
+        ]
+      },
+      "sequence": 2
+    },
+    {
+      "schema_version": 1,
+      "event_id": "863b2779-71c5-4784-993b-2df6ce47a7d7",
+      "timestamp": "2026-12-09T08:42:08.924439Z",
+      "type": "task.proposed",
+      "project_id": "local-demo",
+      "task_id": "new-task",
+      "source": "coordinator",
+      "mode": "demo",
+      "payload": {
+        "state": "PROPOSED"
+      },
+      "sequence": 3
+    },
+    {
+      "schema_version": 1,
+      "event_id": "e9c6506a-7ccb-463e-8f5b-af91a9ab2251",
+      "timestamp": "2026-12-09T08:42:08.930827Z",
+      "type": "task.state.changed",
+      "project_id": "local-demo",
+      "task_id": "new-task",
+      "source": "coordinator",
+      "mode": "demo",
+      "payload": {
+        "from": "PROPOSED",
+        "to": "READY"
+      },
+      "sequence": 4
+    },
+    {
+      "schema_version": 1,
+      "event_id": "ccca331d-cc24-4a86-9cbd-e199aa81b00f",
+      "timestamp": "2026-12-09T08:42:09.376273Z",
+      "type": "budget.updated",
+      "project_id": "local-demo",
+      "run_id": "1fa853be-6494-474a-b5df-feecf3763da9",
+      "source": "execution_control",
+      "mode": "demo",
+      "payload": {
+        "provider_calls_reserved": 1,
+        "cost": "unknown"
+      },
+      "sequence": 5
+    },
+    {
+      "schema_version": 1,
+      "event_id": "d4d105ce-cc4a-4265-ac4c-d7b892516ace",
+      "timestamp": "2026-12-09T08:42:09.377426Z",
+      "type": "task.claimed",
+      "project_id": "local-demo",
+      "agent_id": "archive-worker",
+      "task_id": "new-task",
+      "source": "coordinator",
+      "mode": "demo",
+      "payload": {
+        "from": "READY",
+        "to": "CLAIMED"
+      },
+      "sequence": 6
+    },
+    {
+      "schema_version": 1,
+      "event_id": "bf96709d-40f5-4dc8-b24b-d987871c5cef",
+      "timestamp": "2026-12-09T08:42:09.377974Z",
+      "type": "task.state.changed",
+      "project_id": "local-demo",
+      "agent_id": "archive-worker",
+      "task_id": "new-task",
+      "source": "coordinator",
+      "mode": "demo",
+      "payload": {
+        "from": "CLAIMED",
+        "to": "RUNNING"
+      },
+      "sequence": 7
+    },
+    {
+      "schema_version": 1,
+      "event_id": "c08b96bb-1c85-467c-828a-4752071aacfb",
+      "timestamp": "2026-12-09T08:42:09.378256Z",
+      "type": "task.state.changed",
+      "project_id": "local-demo",
+      "agent_id": "archive-worker",
+      "task_id": "new-task",
+      "source": "coordinator",
+      "mode": "demo",
+      "payload": {
+        "from": "RUNNING",
+        "to": "VERIFYING"
+      },
+      "sequence": 8
+    },
+    {
+      "schema_version": 1,
+      "event_id": "7c6c4c97-f4bd-408f-9b55-b9c431d4326b",
+      "timestamp": "2026-12-09T08:42:09.378468Z",
+      "type": "task.state.changed",
+      "project_id": "local-demo",
+      "agent_id": "archive-worker",
+      "task_id": "new-task",
+      "source": "coordinator",
+      "mode": "demo",
+      "payload": {
+        "from": "VERIFYING",
+        "to": "REVIEWING"
+      },
+      "sequence": 9
+    },
+    {
+      "schema_version": 1,
+      "event_id": "865433ad-1708-4575-a72b-6ca8d8874cee",
+      "timestamp": "2026-12-09T08:42:09.378691Z",
+      "type": "task.state.changed",
+      "project_id": "local-demo",
+      "agent_id": "archive-worker",
+      "task_id": "new-task",
+      "source": "coordinator",
+      "mode": "demo",
+      "payload": {
+        "from": "REVIEWING",
+        "to": "INTEGRATING"
+      },
+      "sequence": 10
+    },
+    {
+      "schema_version": 1,
+      "event_id": "2fd47c11-b9b1-48b6-a83e-c9ba8f602189",
+      "timestamp": "2026-12-09T08:42:09.378836Z",
+      "type": "task.state.changed",
+      "project_id": "local-demo",
+      "agent_id": "archive-worker",
+      "task_id": "new-task",
+      "source": "coordinator",
+      "mode": "demo",
+      "payload": {
+        "from": "INTEGRATING",
+        "to": "SUCCEEDED"
+      },
+      "sequence": 11
+    },
+    {
+      "schema_version": 1,
+      "event_id": "dfd5f8e9-3a94-4d6e-8efb-370391c59964",
+      "timestamp": "2026-12-09T08:42:09.379017Z",
+      "type": "run.checkpointed",
+      "project_id": "local-demo",
+      "correlation_id": "5af509b5-e019-4d1e-bacd-ad6e733bae16",
+      "source": "tick",
+      "mode": "demo",
+      "payload": {
+        "state": "WAITING",
+        "reason": "no_candidate",
+        "processed": 1,
+        "recovered": 0,
+        "simulation": true,
+        "phases": [
+          "DISCOVER",
+          "DELIBERATE",
+          "PLAN",
+          "IMPLEMENT",
+          "VERIFY",
+          "REVIEW",
+          "INTEGRATE",
+          "REFLECT",
+          "WAITING"
+        ]
+      },
+      "sequence": 12
+    },
+    {
+      "schema_version": 1,
+      "event_id": "19903d6c-a984-4f20-b237-308280e7ef67",
+      "timestamp": "2026-12-09T08:42:09.768252Z",
+      "type": "system.paused",
+      "project_id": "local-demo",
+      "source": "local_operator",
+      "mode": "demo",
+      "payload": {
+        "command": "stop",
+        "from": "RUNNING",
+        "to": "STOPPED"
+      },
+      "sequence": 13
+    },
+    {
+      "schema_version": 1,
+      "event_id": "ef4f190a-10eb-4714-a575-1df1babf62e3",
+      "timestamp": "2026-12-09T08:42:10.105177Z",
+      "type": "task.proposed",
+      "project_id": "local-demo",
+      "task_id": "stopped-task",
+      "source": "coordinator",
+      "mode": "demo",
+      "payload": {
+        "state": "PROPOSED"
+      },
+      "sequence": 14
+    },
+    {
+      "schema_version": 1,
+      "event_id": "5a647ea2-5b44-4df9-bb10-84daa3666062",
+      "timestamp": "2026-12-09T08:42:10.111876Z",
+      "type": "task.state.changed",
+      "project_id": "local-demo",
+      "task_id": "stopped-task",
+      "source": "coordinator",
+      "mode": "demo",
+      "payload": {
+        "from": "PROPOSED",
+        "to": "READY"
+      },
+      "sequence": 15
+    },
+    {
+      "schema_version": 1,
+      "event_id": "9999233f-0136-4284-b677-11b6f1477bcd",
+      "timestamp": "2026-12-09T08:42:10.579692Z",
+      "type": "run.checkpointed",
+      "project_id": "local-demo",
+      "correlation_id": "6858e95e-dcbd-4f8e-973a-b0a0fd2613b2",
+      "source": "tick",
+      "mode": "demo",
+      "payload": {
+        "state": "DISCOVER",
+        "reason": "project_inactive",
+        "processed": 0,
+        "recovered": 0,
+        "simulation": true,
+        "phases": [
+          "DISCOVER"
+        ]
+      },
+      "sequence": 16
+    },
+    {
+      "schema_version": 1,
+      "event_id": "0944d3da-4b1c-4237-864d-f20d1fede26e",
+      "timestamp": "2026-12-09T08:42:11.100950Z",
+      "type": "run.checkpointed",
+      "project_id": "local-demo",
+      "correlation_id": "f4e7bc89-ff55-4a5d-84b7-ba492dc05dca",
+      "source": "tick",
+      "mode": "demo",
+      "payload": {
+        "state": "DISCOVER",
+        "reason": "project_inactive",
+        "processed": 0,
+        "recovered": 0,
+        "simulation": true,
+        "phases": [
+          "DISCOVER"
+        ]
+      },
+      "sequence": 17
+    },
+    {
+      "schema_version": 1,
+      "event_id": "c9f4cc3e-0eca-40fe-8ec2-c7ca35caaa30",
+      "timestamp": "2026-12-09T08:42:11.994187Z",
+      "type": "system.resumed",
+      "project_id": "local-demo",
+      "source": "local_operator",
+      "mode": "demo",
+      "payload": {
+        "command": "resume",
+        "from": "STOPPED",
+        "to": "RUNNING"
+      },
+      "sequence": 18
+    },
+    {
+      "schema_version": 1,
+      "event_id": "0ebc1f8d-bfca-473f-9ea7-771c32dffbb0",
+      "timestamp": "2026-12-09T08:42:12.661168Z",
+      "type": "budget.updated",
+      "project_id": "local-demo",
+      "run_id": "e4f96149-19f3-4952-ada0-04a6d0d85f7c",
+      "source": "execution_control",
+      "mode": "demo",
+      "payload": {
+        "provider_calls_reserved": 1,
+        "cost": "unknown"
+      },
+      "sequence": 19
+    },
+    {
+      "schema_version": 1,
+      "event_id": "3aed3456-ccdf-481c-9b95-0a7bc281748d",
+      "timestamp": "2026-12-09T08:42:12.662407Z",
+      "type": "task.claimed",
+      "project_id": "local-demo",
+      "agent_id": "archive-worker",
+      "task_id": "stopped-task",
+      "source": "coordinator",
+      "mode": "demo",
+      "payload": {
+        "from": "READY",
+        "to": "CLAIMED"
+      },
+      "sequence": 20
+    },
+    {
+      "schema_version": 1,
+      "event_id": "6e951b6a-5814-477c-850d-7dff30f9320f",
+      "timestamp": "2026-12-09T08:42:12.662944Z",
+      "type": "task.state.changed",
+      "project_id": "local-demo",
+      "agent_id": "archive-worker",
+      "task_id": "stopped-task",
+      "source": "coordinator",
+      "mode": "demo",
+      "payload": {
+        "from": "CLAIMED",
+        "to": "RUNNING"
+      },
+      "sequence": 21
+    },
+    {
+      "schema_version": 1,
+      "event_id": "b6ad92cc-85c1-4cf8-8160-464d632e4e44",
+      "timestamp": "2026-12-09T08:42:12.663308Z",
+      "type": "task.state.changed",
+      "project_id": "local-demo",
+      "agent_id": "archive-worker",
+      "task_id": "stopped-task",
+      "source": "coordinator",
+      "mode": "demo",
+      "payload": {
+        "from": "RUNNING",
+        "to": "VERIFYING"
+      },
+      "sequence": 22
+    },
+    {
+      "schema_version": 1,
+      "event_id": "102c25f1-5200-4bbb-a7a2-c9c98419e039",
+      "timestamp": "2026-12-09T08:42:12.663505Z",
+      "type": "task.state.changed",
+      "project_id": "local-demo",
+      "agent_id": "archive-worker",
+      "task_id": "stopped-task",
+      "source": "coordinator",
+      "mode": "demo",
+      "payload": {
+        "from": "VERIFYING",
+        "to": "REVIEWING"
+      },
+      "sequence": 23
+    },
+    {
+      "schema_version": 1,
+      "event_id": "e32378f3-977e-4670-b0ed-159c660a8368",
+      "timestamp": "2026-12-09T08:42:12.663714Z",
+      "type": "task.state.changed",
+      "project_id": "local-demo",
+      "agent_id": "archive-worker",
+      "task_id": "stopped-task",
+      "source": "coordinator",
+      "mode": "demo",
+      "payload": {
+        "from": "REVIEWING",
+        "to": "INTEGRATING"
+      },
+      "sequence": 24
+    },
+    {
+      "schema_version": 1,
+      "event_id": "19f8d9fa-6178-4f52-8e18-723975a9057a",
+      "timestamp": "2026-12-09T08:42:12.664192Z",
+      "type": "task.state.changed",
+      "project_id": "local-demo",
+      "agent_id": "archive-worker",
+      "task_id": "stopped-task",
+      "source": "coordinator",
+      "mode": "demo",
+      "payload": {
+        "from": "INTEGRATING",
+        "to": "SUCCEEDED"
+      },
+      "sequence": 25
+    },
+    {
+      "schema_version": 1,
+      "event_id": "9df1a0c8-c017-46d5-af80-029d664e0ec3",
+      "timestamp": "2026-12-09T08:42:12.664488Z",
+      "type": "run.checkpointed",
+      "project_id": "local-demo",
+      "correlation_id": "9c0801c9-c9bc-4618-abe0-0b1514bc13ca",
+      "source": "tick",
+      "mode": "demo",
+      "payload": {
+        "state": "WAITING",
+        "reason": "no_candidate",
+        "processed": 1,
+        "recovered": 0,
+        "simulation": true,
+        "phases": [
+          "DISCOVER",
+          "DELIBERATE",
+          "PLAN",
+          "IMPLEMENT",
+          "VERIFY",
+          "REVIEW",
+          "INTEGRATE",
+          "REFLECT",
+          "WAITING"
+        ]
+      },
+      "sequence": 26
+    }
+  ]
+}
