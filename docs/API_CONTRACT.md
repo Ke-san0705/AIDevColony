@@ -13,6 +13,7 @@ python -m backend serve --db demo.db --port 8765
 | --- | --- |
 | `/api/projects` | プロジェクト一覧。ID 順 |
 | `/api/projects/{id}/snapshot` | `project_id`、`sequence`、既存チェックポイントと後続イベントから復元した `state` |
+| `/api/projects/{id}/snapshot/ui` | 個体、議論、予算、モード、同期カーソルを含む UI 投影 |
 | `/api/projects/{id}/events?after=0` | v1 イベント配列と `next_cursor` |
 | `/api/projects/{id}/events/stream?after=0` | v1 イベントの SSE |
 | `/api/agents/{id}`、`/api/tasks/{id}`、`/api/runs/{id}` | ID、プロジェクト、保存済み `record`、関連 `events` |
@@ -30,6 +31,7 @@ python -m backend serve --db demo.db --port 8765
 
 - 初回はスナップショットを読み、続きの `after` に `sequence` を指定する。
   ログの先頭から読むときは 0 を指定する。カーソルはプロジェクト単位で単調増加する整数。
+- 観察 UI は `/snapshot/ui` の `last_sync_cursor` を使用する。SSE の新着・再接続時は投影を再取得し、同じカーソルまでのイベントを追記する。
 - JSON は `sequence > after` のコミット済みイベントを昇順で返す。
   `next_cursor` は末尾の `sequence` で、空の応答では指定した `after` と同じ。
 - SSE は同じ条件で履歴を配信し、接続中に追加されたコミット済みイベントを続けて配信する。
@@ -49,6 +51,66 @@ python -m backend serve --db demo.db --port 8765
   "openapi": "3.1.0",
   "info": {"title": "AI Dev Colony Read API", "version": "1.0.0"},
   "paths": {
+    "/api/projects/{id}/snapshot/ui": {
+      "get": {
+        "summary": "Ui Snapshot",
+        "operationId": "ui_snapshot_api_projects__id__snapshot_ui_get",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "title": "Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectView"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Event store unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Project or entity not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Request validation failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequest"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/healthz": {
       "get": {
         "summary": "Health",
@@ -444,6 +506,698 @@ python -m backend serve --db demo.db --port 8765
   },
   "components": {
     "schemas": {
+      "AgentView": {
+        "properties": {
+          "event_id": {
+            "type": "string",
+            "title": "Event Id"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "demo",
+              "replay",
+              "live"
+            ],
+            "title": "Mode"
+          },
+          "room": {
+            "$ref": "#/components/schemas/Fact_Room_"
+          },
+          "role": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Fact_Union_str__NoneType__"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Fact_str_"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Fact_str_"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "model": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Fact_str_"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "session_ref": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Fact_str_"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "task_ids": {
+            "items": {
+              "$ref": "#/components/schemas/Fact_str_"
+            },
+            "type": "array",
+            "title": "Task Ids"
+          },
+          "usage": {
+            "items": {
+              "$ref": "#/components/schemas/Fact_dict_str__JsonValue__"
+            },
+            "type": "array",
+            "title": "Usage"
+          }
+        },
+        "type": "object",
+        "required": [
+          "event_id",
+          "mode",
+          "room"
+        ],
+        "title": "AgentView"
+      },
+      "BudgetView": {
+        "properties": {
+          "remaining": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Fact_JsonValue_"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "consumption": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Fact_JsonValue_"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reservations": {
+            "items": {
+              "$ref": "#/components/schemas/Fact_dict_str__JsonValue__"
+            },
+            "type": "array",
+            "title": "Reservations"
+          }
+        },
+        "type": "object",
+        "title": "BudgetView"
+      },
+      "DiscussionEntry": {
+        "properties": {
+          "event_id": {
+            "type": "string",
+            "title": "Event Id"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "demo",
+              "replay",
+              "live"
+            ],
+            "title": "Mode"
+          },
+          "type": {
+            "$ref": "#/components/schemas/EventType"
+          },
+          "agent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Id"
+          },
+          "fields": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/JsonValue"
+            },
+            "type": "object",
+            "title": "Fields"
+          }
+        },
+        "type": "object",
+        "required": [
+          "event_id",
+          "mode",
+          "type",
+          "agent_id",
+          "fields"
+        ],
+        "title": "DiscussionEntry"
+      },
+      "DiscussionView": {
+        "properties": {
+          "event_id": {
+            "type": "string",
+            "title": "Event Id"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "demo",
+              "replay",
+              "live"
+            ],
+            "title": "Mode"
+          },
+          "task_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task Id"
+          },
+          "correlation_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Correlation Id"
+          },
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/DiscussionEntry"
+            },
+            "type": "array",
+            "title": "Entries"
+          }
+        },
+        "type": "object",
+        "required": [
+          "event_id",
+          "mode",
+          "task_id",
+          "correlation_id"
+        ],
+        "title": "DiscussionView"
+      },
+      "Fact_JsonValue_": {
+        "properties": {
+          "event_id": {
+            "type": "string",
+            "title": "Event Id"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "demo",
+              "replay",
+              "live"
+            ],
+            "title": "Mode"
+          },
+          "value": {
+            "$ref": "#/components/schemas/JsonValue"
+          }
+        },
+        "type": "object",
+        "required": [
+          "event_id",
+          "mode",
+          "value"
+        ],
+        "title": "Fact[JsonValue]"
+      },
+      "Fact_Literal__demo____replay____live___": {
+        "properties": {
+          "event_id": {
+            "type": "string",
+            "title": "Event Id"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "demo",
+              "replay",
+              "live"
+            ],
+            "title": "Mode"
+          },
+          "value": {
+            "type": "string",
+            "enum": [
+              "demo",
+              "replay",
+              "live"
+            ],
+            "title": "Value"
+          }
+        },
+        "type": "object",
+        "required": [
+          "event_id",
+          "mode",
+          "value"
+        ],
+        "title": "Fact[Literal['demo', 'replay', 'live']]"
+      },
+      "Fact_OrganizationState_": {
+        "properties": {
+          "event_id": {
+            "type": "string",
+            "title": "Event Id"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "demo",
+              "replay",
+              "live"
+            ],
+            "title": "Mode"
+          },
+          "value": {
+            "$ref": "#/components/schemas/OrganizationState"
+          }
+        },
+        "type": "object",
+        "required": [
+          "event_id",
+          "mode",
+          "value"
+        ],
+        "title": "Fact[OrganizationState]"
+      },
+      "Fact_Room_": {
+        "properties": {
+          "event_id": {
+            "type": "string",
+            "title": "Event Id"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "demo",
+              "replay",
+              "live"
+            ],
+            "title": "Mode"
+          },
+          "value": {
+            "$ref": "#/components/schemas/Room"
+          }
+        },
+        "type": "object",
+        "required": [
+          "event_id",
+          "mode",
+          "value"
+        ],
+        "title": "Fact[Room]"
+      },
+      "Fact_TaskState_": {
+        "properties": {
+          "event_id": {
+            "type": "string",
+            "title": "Event Id"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "demo",
+              "replay",
+              "live"
+            ],
+            "title": "Mode"
+          },
+          "value": {
+            "$ref": "#/components/schemas/TaskState"
+          }
+        },
+        "type": "object",
+        "required": [
+          "event_id",
+          "mode",
+          "value"
+        ],
+        "title": "Fact[TaskState]"
+      },
+      "Fact_Union_str__NoneType__": {
+        "properties": {
+          "event_id": {
+            "type": "string",
+            "title": "Event Id"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "demo",
+              "replay",
+              "live"
+            ],
+            "title": "Mode"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "type": "object",
+        "required": [
+          "event_id",
+          "mode",
+          "value"
+        ],
+        "title": "Fact[Union[str, NoneType]]"
+      },
+      "Fact_dict_str__JsonValue__": {
+        "properties": {
+          "event_id": {
+            "type": "string",
+            "title": "Event Id"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "demo",
+              "replay",
+              "live"
+            ],
+            "title": "Mode"
+          },
+          "value": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/JsonValue"
+            },
+            "type": "object",
+            "title": "Value"
+          }
+        },
+        "type": "object",
+        "required": [
+          "event_id",
+          "mode",
+          "value"
+        ],
+        "title": "Fact[dict[str, JsonValue]]"
+      },
+      "Fact_int_": {
+        "properties": {
+          "event_id": {
+            "type": "string",
+            "title": "Event Id"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "demo",
+              "replay",
+              "live"
+            ],
+            "title": "Mode"
+          },
+          "value": {
+            "type": "integer",
+            "title": "Value"
+          }
+        },
+        "type": "object",
+        "required": [
+          "event_id",
+          "mode",
+          "value"
+        ],
+        "title": "Fact[int]"
+      },
+      "Fact_str_": {
+        "properties": {
+          "event_id": {
+            "type": "string",
+            "title": "Event Id"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "demo",
+              "replay",
+              "live"
+            ],
+            "title": "Mode"
+          },
+          "value": {
+            "type": "string",
+            "title": "Value"
+          }
+        },
+        "type": "object",
+        "required": [
+          "event_id",
+          "mode",
+          "value"
+        ],
+        "title": "Fact[str]"
+      },
+      "OrganizationState": {
+        "type": "string",
+        "enum": [
+          "RUNNING",
+          "IDLE",
+          "PAUSING",
+          "PAUSED",
+          "STOPPING",
+          "STOPPED",
+          "BUDGET_EXHAUSTED",
+          "DEGRADED"
+        ],
+        "title": "OrganizationState"
+      },
+      "ProjectView": {
+        "properties": {
+          "project_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Id"
+          },
+          "agents": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/AgentView"
+            },
+            "type": "object",
+            "title": "Agents"
+          },
+          "tasks": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/TaskView"
+            },
+            "type": "object",
+            "title": "Tasks"
+          },
+          "discussions": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/DiscussionView"
+            },
+            "type": "object",
+            "title": "Discussions"
+          },
+          "budget": {
+            "$ref": "#/components/schemas/BudgetView"
+          },
+          "organization_state": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Fact_OrganizationState_"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "activity_state": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Fact_str_"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "mode": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Fact_Literal__demo____replay____live___"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "last_sync_cursor": {
+            "type": "integer",
+            "title": "Last Sync Cursor",
+            "default": 0
+          },
+          "last_sync_event_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Sync Event Id"
+          },
+          "last_sync_timestamp": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Sync Timestamp"
+          }
+        },
+        "type": "object",
+        "title": "ProjectView"
+      },
+      "Room": {
+        "type": "string",
+        "enum": [
+          "meeting",
+          "development",
+          "research",
+          "experiment",
+          "library",
+          "verification",
+          "lounge"
+        ],
+        "title": "Room"
+      },
+      "TaskState": {
+        "type": "string",
+        "enum": [
+          "PROPOSED",
+          "READY",
+          "CLAIMED",
+          "RUNNING",
+          "VERIFYING",
+          "REVIEWING",
+          "INTEGRATING",
+          "SUCCEEDED",
+          "RETRY_WAIT",
+          "BLOCKED",
+          "FAILED",
+          "CANCELLED"
+        ],
+        "title": "TaskState"
+      },
+      "TaskView": {
+        "properties": {
+          "event_id": {
+            "type": "string",
+            "title": "Event Id"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "demo",
+              "replay",
+              "live"
+            ],
+            "title": "Mode"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Fact_TaskState_"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "assignee": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Fact_Union_str__NoneType__"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "attempts": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Fact_int_"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "evidence": {
+            "items": {
+              "$ref": "#/components/schemas/Fact_dict_str__JsonValue__"
+            },
+            "type": "array",
+            "title": "Evidence"
+          }
+        },
+        "type": "object",
+        "required": [
+          "event_id",
+          "mode"
+        ],
+        "title": "TaskView"
+      },
       "Agent": {
         "properties": {
           "provider": {"type": "string", "title": "Provider"},
