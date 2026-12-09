@@ -33,6 +33,18 @@ sqlite3 "$run_root/run.db" "
   ORDER BY sequence;"
 ```
 
+イベント列は保存済みの JSON から抽出できる。抽出時に API キーは不要。
+
+```sh
+python -m scripts.validate_ac03 "$run_root/fixture/evidence.json" \
+  > "$run_root/ac03-events.json"
+```
+
+出力の `chains` には、同一プロジェクト・相関 ID・タスク・run 内で、初回の検証失敗、
+同じ候補のレビュー、推薦、決定、担当変更、後任の実装完了を順に含むイベント列が入る。
+終了コードは抽出ありで `0`、該当なし（`chains: []`）で `1`、入力エラーで `2`。
+監視側が live 実行の証拠と照合し、AC-03 の判定を記録する。
+
 同じ実行の `fixture/evidence.json`、SQLite（WAL が残っていれば同梱）、および
 `fixture.bundle` を保管する。SQLite のイベント列を JSON と照合し、以下を確認する。
 
