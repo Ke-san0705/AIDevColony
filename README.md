@@ -76,7 +76,7 @@ live 検証環境で注入する。
 
 ```sh
 python -m backend live-discover --db discovery.db --policy /path/to/live-policy.toml \
-  --evidence ./discovery-evidence
+  --evidence ./discovery-evidence --delivery-id local-run-001
 ```
 
 コマンドは fixture の正しさとテストカバレッジの改善を目標として登録する。
@@ -93,6 +93,13 @@ python -m backend live-discover --db discovery.db --policy /path/to/live-policy.
 `attempt/*` から評価した候補を、SQLite の `local-discovery` のイベントから
 課題の根拠、開始、検証結果、レビュー結果、完了とそれらに対応する SHA を確認
 できる。サマリーの `correlation_id` で同じ実行のイベントを追跡できる。
+
+再配信では同じ DB、証拠ディレクトリ、`--delivery-id` を指定する。結果が保存
+されていればその結果を返す。実行中や異常終了で結果を確定できていない場合は
+`waiting`（`delivery_incomplete`）を返す。どちらの場合も Git、Gemini、イベント
+追記を再実行しない。`--delivery-id` を省略した起動には新しい ID が割り当てられる。
+制限による `waiting` または `stopped` は終了コード 1 を返す。実行をやり直す場合は
+既存の証拠と予約状態を確認してから、新しい ID と証拠ディレクトリを指定する。
 
 P2-06 の証拠採取では、新規 DB と新規証拠ディレクトリを使う。各課題の
 tick は、検証・レビューを参照する `integration.completed` と、最終状態を

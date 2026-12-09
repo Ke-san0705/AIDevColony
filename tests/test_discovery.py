@@ -1,15 +1,21 @@
 import difflib
+import fcntl
 import json
 import os
 import sqlite3
+import subprocess
+import sys
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 
 from backend import discovery
 from backend.event_store import EventStore
-from backend.policy import PolicyDenied, load_policy
+from backend.execution_control import ExecutionControl
+from backend.policy import DEFAULT_POLICY_PATH, Operation, PolicyDenied, load_policy
 from backend.provider import Patch, Proposal, ProviderResult, Review, Usage
+from backend.state_machine import OrganizationState
 from backend.tick import reduce_tick
 
 
@@ -84,7 +90,7 @@ def test_goal_discovers_repairs_and_keeps_git_evidence(tmp_path, live_policy, mo
         return verify_worktree(root, snapshot, timeout, require_coverage=require_coverage)
 
     monkeypatch.setattr(discovery, "verify_worktree", observe_test)
-    result = discovery.run_discovery(store, live_policy, evidence)
+    result = discovery.run_discovery(store, live_policy, evidence, delivery_id="recorded-run")
     candidate_worktrees = [(root, sha) for root, sha in worktrees if root != evidence]
     assert len(candidate_worktrees) == 5
     assert all(not root.exists() for root, _ in candidate_worktrees)
@@ -117,6 +123,11 @@ def test_goal_discovers_repairs_and_keeps_git_evidence(tmp_path, live_policy, mo
     assert boundary[2]["head_sha"] == discovery.git(evidence, "rev-parse", "main~1")
     pack = json.loads((evidence / "evidence.json").read_text())
     assert pack["summary"] == result
+    before = discovery_snapshot(db, evidence)
+    replay = run_delivery(db, evidence, write_live_policy(tmp_path), "recorded-run")
+    assert replay.returncode == 0
+    assert json.loads(replay.stdout) == result
+    assert discovery_snapshot(db, evidence) == before
     assert {event["mode"] for event in pack["events"]} == {"live"}
     assert {event["correlation_id"] for event in pack["events"]} == {result["correlation_id"]}
     decisions = [event for event in pack["events"] if event["type"] == "integration.completed"]
@@ -411,3 +422,126 @@ def test_changed_sha_invalidates_each_gate_independently(tmp_path, live_policy, 
     assert discovery.integration_allowed(new_test, new_review, **gate)
     gate["implementer_session"] = gate["reviewer_session"]
     assert not discovery.integration_allowed(new_test, new_review, **gate)
+
+
+def write_live_policy(tmp_path, **limits):
+    policy = DEFAULT_POLICY_PATH.read_text().replace('mode = "demo"', 'mode = "live"')
+    policy = policy.replace('["local-demo"]', '["local-discovery"]')
+    path = tmp_path / "live.toml"
+    lines = []
+    for line in policy.splitlines():
+        key = line.partition(" = ")[0]
+        lines.append(f"{key} = {limits[key]}" if key in limits else line)
+    path.write_text("\n".join(lines) + "\n")
+    return path
+
+
+def run_delivery(db, evidence, policy, delivery_id):
+    env = os.environ.copy()
+    env.pop("GEMINI_API_KEY", None)
+    return subprocess.run(
+        [sys.executable, "-m", "backend", "live-discover", "--db", str(db),
+         "--policy", str(policy), "--evidence", str(evidence), "--delivery-id", delivery_id],
+        env=env, capture_output=True, text=True, timeout=15,
+    )
+
+
+def discovery_snapshot(db, evidence):
+    with sqlite3.connect(db) as connection:
+        events = connection.execute(
+            "SELECT sequence, event_id, type FROM events ORDER BY sequence",
+        ).fetchall()
+    if not evidence.exists():
+        return events, [], []
+    return (
+        events,
+        discovery.git(evidence, "for-each-ref", "--format=%(refname) %(objectname)").splitlines(),
+        discovery.git(evidence, "rev-list", "--all").splitlines(),
+    )
+
+
+def test_redelivery_after_live_authentication_failure(tmp_path):
+    db = tmp_path / "run.db"
+    evidence = tmp_path / "evidence"
+    policy = write_live_policy(tmp_path)
+    first = run_delivery(db, evidence, policy, "missing-key")
+    assert first.returncode == 1
+    assert json.loads(first.stdout) == {"mode": "live", "error": "GeminiError"}
+    before = discovery_snapshot(db, evidence)
+    assert [len(items) for items in before] == [2, 1, 1]
+
+    second = run_delivery(db, evidence, policy, "missing-key")
+    assert second.returncode == 1
+    assert json.loads(second.stdout)["reason"] == "delivery_incomplete"
+    assert discovery_snapshot(db, evidence) == before
+
+
+@pytest.mark.parametrize(("limits", "held", "expected"), [
+    ({"max_provider_calls_per_tick": 8}, None, "calls per tick limit reached"),
+    ({"max_daily_provider_calls": 10}, "daily", "daily calls limit reached"),
+    ({"max_concurrent_runs": 1}, "concurrent", "concurrent runs limit reached"),
+    ({"max_tick_seconds": 1}, "expired", "tick deadline reached"),
+])
+def test_live_admission_waits_before_effects(tmp_path, limits, held, expected):
+    db = tmp_path / "run.db"
+    evidence = tmp_path / "evidence"
+    policy = write_live_policy(tmp_path, **limits)
+    store = EventStore(db, reduce_tick)
+    store.create_project(
+        discovery.PROJECT, repo_ref=discovery.REPOSITORY, default_branch=discovery.BRANCH,
+        goal=discovery.GOAL, state=OrganizationState.RUNNING,
+    )
+    if held is not None:
+        now = datetime.now(UTC)
+        if held == "expired":
+            now -= timedelta(seconds=2)
+        control = ExecutionControl(
+            store, discovery.PROJECT, load_policy(policy), checkout=discovery.ROOT,
+            clock=lambda: now,
+        )
+        tick_id = "discovery:limited:adult-boundary" if held == "expired" else "other-tick"
+        reservation = control.reserve(
+            tick_id, Operation(discovery.REPOSITORY, discovery.BRANCH, "provider_call"),
+            provider_calls=1,
+        )
+        assert reservation.cost == "unknown"
+        if held != "concurrent":
+            control.release(reservation.reservation_id)
+
+    before = discovery_snapshot(db, evidence)
+    for _ in range(2):
+        result = run_delivery(db, evidence, policy, "limited")
+        assert result.returncode == 1
+        assert json.loads(result.stdout) == {
+            "mode": "live", "correlation_id": "limited", "status": "waiting", "reason": expected,
+        }
+        assert not evidence.exists()
+        assert discovery_snapshot(db, evidence) == before
+
+
+def test_live_tick_stops_while_waiting_for_worktree_lock(tmp_path):
+    db = tmp_path / "run.db"
+    evidence = tmp_path / "evidence"
+    policy = write_live_policy(tmp_path, max_tick_seconds=1)
+    pool = tmp_path / ".run.db.discovery-worktrees"
+    pool.mkdir()
+    fd = os.open(pool, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        result = run_delivery(db, evidence, policy, "lock-timeout")
+    finally:
+        os.close(fd)
+
+    assert result.returncode == 1
+    assert json.loads(result.stdout) == {
+        "mode": "live", "correlation_id": "lock-timeout", "status": "stopped",
+        "reason": "provider_or_tick_timeout",
+    }
+    assert not evidence.exists()
+    with sqlite3.connect(db) as connection:
+        assert connection.execute(
+            "SELECT type FROM events ORDER BY sequence",
+        ).fetchall() == [("budget.updated",), ("task.state.changed",)]
+        assert connection.execute(
+            "SELECT active FROM execution_reservations",
+        ).fetchall() == [(0,)]
