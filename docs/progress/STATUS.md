@@ -126,13 +126,14 @@
 - P6-01 完了（2026-12-09）：PR #67 をマージ（ba524292）、Issue #61 は自動クローズ。テスト 417 件成功（CI check-runs 2件とも success）、Playwright 3 件成功（PR 本文申告）。Gemini 評価（gemini-3.5-flash、10,626 トークン）マージ可・指摘なし。Cloud で live-discover（ac03-handoff）を実行したが GEMINI_API_KEY 未設定で認証前チェックにより終了コード 1、推薦・引き渡しは観測されず、AC-03 は NOT_RUN のまま VALIDATION.md に判定根拠を記録（Issue の受入条件どおり）。自動テストの結果は live 判定に使用していない
 - P6-02 完了（2026-12-09）：PR #68 をマージ（f31e70d6）、Issue #62 は自動クローズ。テスト 417 件成功（CI check-runs 2件とも success、監視側ローカル再実行でも 417 passed）。Gemini 評価（gemini-3.6-flash、8,818 トークン）マージ可・指摘なし。Cloud で採取スクリプトを実行したが GEMINI_API_KEY 未設定で終了コード 2、実 Gemini API の通信・再配信は未実施のため AC-05 は NOT_RUN のまま VALIDATION.md に判定根拠を記録（Issue の受入条件どおり）。テストデータは live 証拠に含めていない
 - P6-03 完了（2026-12-09）：PR #69 をマージ（f533af48）、Issue #63 は自動クローズ。テスト 456 件成功（CI check-runs 2件とも success、監視側ローカル再実行でも 456 passed）。Gemini 評価（gemini-3.6-flash、指定は gemini-3.5-flash、6,954 トークン）マージ可・指摘なし。Cloud で rootless Docker による検証器のコンテナ実行を確認、監視側 VM は BLOCKED。AC-10 全体は NOT_RUN のまま VALIDATION.md に判定根拠を記録（Issue の受入条件どおり）
+- P6-04 完了（2026-12-09）：PR #70 をマージ（e9b2fa68、squash）、Issue #64 は自動クローズ。テスト 462 件成功（CI check-runs 2件とも success、監視側ローカル再実行でも 462 passed）。Gemini 評価（gemini-3.6-flash、13,624 トークン）マージ可・指摘なし。設計書 §6.2 どおり同一 base SHA・共通テスト条件・個別ブランチ・独立ワークツリーで 2 仮説を並行試行し、experiment_group_id で関連付けた比較結果と採用／不採用理由をイベントに記録。イベント契約 v1 は不変（新規イベント種別なし、schema_version 1）。低重大度の所感 1 件（非採用だがゲート合格の候補の experiment.completed の status は "eligible" のままで、decision.made 側で ranked_lower_on_* として不採用理由を記録する。挙動に影響なし）は次回以降の参考として記録
 
 | タスク | Issue | 状態 |
 |---|---|---|
 | P6-01 AC-03 の live 実証 | #61 | 完了（PR #67 マージ、2026-12-09） |
 | P6-02 AC-05 の live 実証 | #62 | 完了（PR #68 マージ、2026-12-09） |
 | P6-03 AC-10 の全体判定 | #63 | 完了（PR #69 マージ、2026-12-09） |
-| P6-04 比較実験（experiment_group_id）の実装 | #64 | 未着手 |
+| P6-04 比較実験（experiment_group_id）の実装 | #64 | 完了（PR #70 マージ、2026-12-09） |
 | P6-05 実 Actions 証拠の取得 | #65 | 未着手 |
 | P6-06 P6 出口の証明 | #66 | 未着手 |
 
