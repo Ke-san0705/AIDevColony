@@ -8,7 +8,7 @@
 |---|---|---|---|---|---|
 | AC-01 | 複数 AI 個体が異なるセッションで動作し、実装と独立レビューが分離される | P2 | 実 provider で個体 ID・session/run 参照・レビュー成果を確認 | PASS | P2 は同一 Gemini provider 内のセッション分離を検証する。別モデルによる独立検証は対象外。HTTP スタブによる回帰テストと実 API の検証は別扱いとする。[P2-06 の判定根拠](#p2-06-の判定根拠)／[P3-01 の live 実測](#p3-01-の判定根拠)（2026-12-09、相関 ID 6096ad71-45f0-49b7-b5b8-6ac4be6833cd） |
 | AC-02 | 目標設定後、人間の個別指示なしに有益な課題を2件以上発見・処理する | P3 | 課題根拠、開始/完了イベント、Git/CI 証拠 | PASS | デモ repo での実証が前提。[P2-06 の判定根拠](#p2-06-の判定根拠)／[P3-01 の live 実測](#p3-01-の判定根拠)（2026-12-09、相関 ID 6096ad71-45f0-49b7-b5b8-6ac4be6833cd、2 件の課題を完了し fixture Git の main に統合） [P3-06 の判定根拠](#p3-06-の判定根拠issue-30)。マージ後の live 実測で 2 件を完了。 |
-| AC-03 | 自薦/推薦と実行結果に基づく役割変更または引き渡しが1回以上ある | P2 | 提案・決定・担当変更イベント | NOT_RUN | P1 では状態とイベントの受け皿のみ用意。[P2-06 の判定根拠](#p2-06-の判定根拠)／[P3-01 の live 実測](#p3-01-の判定根拠)（2026-12-09 の実行には推薦・引き渡しのイベントが無かったため NOT_RUN のまま） ／[P6-01 の判定根拠](#p6-01-の判定根拠) [P6-06](#p6-06-の判定根拠issue-66) |
+| AC-03 | 自薦/推薦と実行結果に基づく役割変更または引き渡しが1回以上ある | P2 | 提案・決定・担当変更イベント | PASS | P1 では状態とイベントの受け皿のみ用意。[P2-06 の判定根拠](#p2-06-の判定根拠)／[P3-01 の live 実測](#p3-01-の判定根拠)（2026-12-09 の実行には推薦・引き渡しのイベントが無かったため NOT_RUN のまま） ／[P6-01 の判定根拠](#p6-01-の判定根拠) [P6-06](#p6-06-の判定根拠issue-66) ／[P7-01 の判定根拠](#p7-01-の判定根拠issue-72)（2026-12-09、監視側 live 実測で同一相関 ID の推薦→決定→担当変更→後任の実装イベント列を確認） |
 | AC-04 | 故意の失敗ケースで不合格となり、上限内で修正・再評価する | P3（経路の前提は P1-06） | 失敗と修正前後の SHA・テスト結果 | PASS | mock 経路は P1-06 で用意するが、実 AI での実証までは NOT_RUN。[P2-06 の判定根拠](#p2-06-の判定根拠)／[P3-01 の live 実測](#p3-01-の判定根拠)（2026-12-09、2 件とも attempt 0 の不合格と修正後の attempt 1 の合格を照合） [P3-06 の判定根拠](#p3-06-の判定根拠issue-30)。マージ後の live 実測で両課題の基準不合格と修正後の合格を確認。 |
 | AC-05 | 同じ run の再配信で二重の外部操作が発生しない | P1 | リース・冪等性テスト、Git/PR 記録 | NOT_RUN | ローカル Git とイベントの件数は再配信前後で一致。実 Gemini API 成功後の同一 run 再配信はキー未設定のため未実施。[P6-02 の判定根拠](#p6-02-の判定根拠)／[P5-05 の判定根拠](#p5-05-の判定根拠issue-53) [P5-06 証拠パック](evidence/p5-06/README.md#ac-の判定根拠) [P6-06](#p6-06-の判定根拠issue-66) |
 | AC-06 | プロセス中断・再起動で未完了作業を復旧する | P1 | チェックポイント、再開結果、成果物整合 | PASS | ローカルの独立ワーカーで期限切れリースの回収、再実行、Git 成果物の整合を確認。[P5-03 の判定根拠](#p5-03-の判定根拠issue-51) [P5-06 証拠パック](evidence/p5-06/README.md#ac-の判定根拠) |
@@ -485,3 +485,46 @@ UI の大幅改善は将来フェーズの候補とする。
 
 回帰確認として Python 3.12.14 で `env -u GEMINI_API_KEY python -m pytest -q`
 を実行し、462 件が成功した（Starlette の非推奨警告 1 件）。
+
+## P7-01 の判定根拠（Issue #72）
+
+監視側 VM で ADC コミット `a0814d4de1d99ae9e4be6130084a14cc59f49aec`
+（Issue #72 の [PR #77](https://github.com/Ke-san0705/AIDevColony/pull/77) の
+マージ。`scripts/validate_ac03.py` と `ac03-handoff` fixture の抽出手順を含む）
+を使い、以下を実行した（P7 設計案の判断1：AC-03 の live 実行は監視側で行う）。
+
+```sh
+python -m backend live-discover --scenario ac03-handoff \
+  --policy fixtures/ac03-handoff/live-policy.toml \
+  --db run.db --evidence fixture --delivery-id adc-p7-01-run
+python -m scripts.validate_ac03 fixture/evidence.json > ac03-events.json
+```
+
+終了コードは live-discover・validate_ac03 ともに 0。相関 ID は
+`adc-p7-01-run`、live イベントは 18 件。`scripts/validate_ac03` は
+`chains` 1 件を抽出した（終了コード 0）。証拠一式（`run.db`、
+`fixture/evidence.json`、`ac03-events.json`、fixture Git bundle）は監視側に保管。
+
+抽出されたイベント列（同一プロジェクト `local-discovery`・相関 ID
+`adc-p7-01-run`・タスク `double-coverage`・run
+`8a198845-90f3-4621-a8f7-dba015e4e4a3` 内、sequence 順）：
+
+| sequence | イベント | 担当 | 照合 |
+| --- | --- | --- | --- |
+| 7 | `verification.completed` | — | attempt 1、不合格（exit 1、`failures: [missing_double_coverage]`）。`test_sha` `d67ba09a41a7…` は fixture Git の `attempt/double-coverage/1` と一致 |
+| 9 | `task.review.completed` | `live-reviewer` | `verdict: changes_requested`、`head_sha` は `test_sha` と一致 |
+| 12 | `message.recorded` | `live-reviewer` | `PROPOSE_ROLE`（`role: implement`、`from_agent_id: live-implementer` → `to_agent_id: live-planner`）。`evidence_refs` は検証（sequence 7）とレビュー（sequence 9）のイベント ID 2 件 |
+| 13 | `decision.made` | — | `decision: handoff` |
+| 14 | `agent.role.changed` | `live-planner` | `to_agent_id: live-planner` と一致 |
+| 17 | `tool.completed` | `live-planner` | `operation: implement`、`provider: gemini`（実 API 呼び出し） |
+
+後任の候補は attempt 2 として検証に合格した（sequence 18 の
+`verification.completed` は `passed: true`、`test_sha` `319acb50e121…` は
+fixture Git の `attempt/double-coverage/2` と一致）。実行はその後
+Gemini のレート制限（HTTP 429）で停止したため、後任候補の統合イベントは
+今回の run には無い。AC-03 の判定に必要なイベント列は 429 停止の前に
+すべて観測済みのため、判定には影響しない。
+
+| AC | 判定 | 根拠 |
+| --- | --- | --- |
+| AC-03 | PASS | 検証失敗をきっかけに推薦→決定→担当変更→後任が同一 run で実装する一連のイベント列を、live（実 Gemini API）の実行で同一相関 ID・run・タスク内に確認した。SQLite のイベント列と JSON 抽出結果、fixture Git の SHA 列（attempt 1／2）を照合済み。 |
