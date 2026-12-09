@@ -1,6 +1,8 @@
 import json
+import sqlite3
 import subprocess
 import sys
+from contextlib import closing
 from datetime import timedelta
 
 import pytest
@@ -9,6 +11,7 @@ from backend.coordinator import Coordinator
 from backend.event_store import EventStore
 from backend.events import EventType
 from backend.policy import load_policy
+from backend.state_sync import STATE_DB, STATE_REF, StateConflict, synced_database
 from backend.state_machine import OrganizationState, TaskState
 from backend.tick import LoopState, reduce_tick, tick
 
@@ -33,10 +36,14 @@ def setup(tmp_path):
     return path, store, Coordinator(store, PROJECT)
 
 
-def cli(path):
+def cli(path=None, *, remote=None):
+    args = [sys.executable, "-m", "backend", "tick", "--project", PROJECT, "--agent", AGENT]
+    if path is not None:
+        args.extend(["--db", str(path)])
+    if remote is not None:
+        args.extend(["--state-remote", str(remote)])
     return subprocess.run(
-        [sys.executable, "-m", "backend", "tick", "--db", str(path),
-         "--project", PROJECT, "--agent", AGENT],
+        args,
         capture_output=True, text=True, timeout=10,
     )
 
@@ -85,6 +92,7 @@ from pathlib import Path
 from backend.coordinator import Coordinator
 from backend.event_store import EventStore
 from backend.policy import load_policy
+from backend.state_sync import STATE_DB, STATE_REF, StateConflict, synced_database
 from backend.state_machine import TaskState
 from backend.tick import reduce_tick, tick
 
@@ -136,3 +144,91 @@ def test_cli_reports_missing_database(tmp_path):
     assert result.returncode == 1
     assert json.loads(result.stdout) == {"mode": "demo", "error": "FileNotFoundError"}
     assert not path.exists()
+
+
+def git(repository, *args):
+    return subprocess.check_output(["git", "-C", str(repository), *args], timeout=10)
+
+
+@pytest.fixture
+def state_remote(tmp_path, monkeypatch):
+    for role in ("AUTHOR", "COMMITTER"):
+        monkeypatch.setenv(f"GIT_{role}_NAME", "ADC Test")
+        monkeypatch.setenv(f"GIT_{role}_EMAIL", "adc@example.invalid")
+    remote = tmp_path / "remote.git"
+    git(tmp_path, "init", "--bare", str(remote))
+    return remote
+
+
+def test_separate_cli_ticks_persist_state(setup, state_remote, tmp_path):
+    seed, _, coordinator = setup
+    # Keep the WAL open so the seed's main file alone lacks the task.
+    with closing(sqlite3.connect(seed)) as connection:
+        connection.execute("SELECT COUNT(*) FROM tasks").fetchone()
+        coordinator.propose_task("task", dedupe_key="task")
+        assert seed.with_name(f"{seed.name}-wal").stat().st_size > 0
+        first = cli(seed, remote=state_remote)
+    assert first.returncode == 0, first.stdout
+    first_summary = json.loads(first.stdout)
+    assert first_summary["processed"] == 1
+
+    seed.unlink()
+    second = cli(remote=state_remote)
+    assert second.returncode == 0, second.stdout
+    second_summary = json.loads(second.stdout)
+    assert second_summary["processed"] == 0
+    first_sequence = first_summary["checkpoint_sequence"]
+    second_sequence = second_summary["checkpoint_sequence"]
+    assert second_sequence > first_sequence
+
+    snapshot_path = tmp_path / "published.db"
+    snapshot_path.write_bytes(git(state_remote, "show", f"{STATE_REF}:{STATE_DB}"))
+    published = EventStore(snapshot_path, reduce_tick, read_only=True)
+    events = published.read(PROJECT)
+    assert [event.sequence for event in events] == list(range(1, second_sequence + 1))
+    assert all(event.schema_version == 1 for event in events)
+    with published._transaction() as db:
+        assert db.execute("SELECT state, attempts FROM tasks").fetchone()[:] == (TaskState.SUCCEEDED, 1)
+        assert [row[0] for row in db.execute("SELECT sequence FROM checkpoints ORDER BY sequence")] == [
+            first_sequence, second_sequence,
+        ]
+    assert published.rebuild(PROJECT) == published.rebuild(PROJECT, from_checkpoint=False)
+    assert git(state_remote, "rev-list", "--count", STATE_REF).strip() == b"2"
+
+
+def test_unchanged_snapshot_skips_commit(setup, state_remote):
+    seed, _, _ = setup
+    with synced_database(str(state_remote), seed):
+        pass
+    tip = git(state_remote, "rev-parse", STATE_REF)
+    with synced_database(str(state_remote), None) as path:
+        EventStore(path, reduce_tick)
+    assert git(state_remote, "rev-parse", STATE_REF) == tip
+
+
+def test_push_conflict_preserves_latest_and_next_tick_reconciles(setup, state_remote):
+    seed, _, coordinator = setup
+    coordinator.propose_task("winner", dedupe_key="winner")
+    with synced_database(str(state_remote), seed):
+        pass
+
+    with pytest.raises(StateConflict):
+        with synced_database(str(state_remote), None) as path:
+            stale = EventStore(path, reduce_tick)
+            Coordinator(stale, PROJECT).propose_task("unpublished", dedupe_key="unpublished")
+            winner = cli(remote=state_remote)
+            assert winner.returncode == 0, winner.stdout
+            assert json.loads(winner.stdout)["processed"] == 1
+            winner_tip = git(state_remote, "rev-parse", STATE_REF)
+
+    assert git(state_remote, "rev-parse", STATE_REF) == winner_tip
+    next_tick = cli(remote=state_remote)
+    assert next_tick.returncode == 0, next_tick.stdout
+    assert json.loads(next_tick.stdout)["processed"] == 0
+    assert git(state_remote, "rev-parse", f"{STATE_REF}^") == winner_tip
+    with synced_database(str(state_remote), None) as path:
+        store = EventStore(path, reduce_tick, read_only=True)
+        with store._transaction() as db:
+            assert [tuple(row) for row in db.execute("SELECT task_id, state FROM tasks")] == [
+                ("winner", TaskState.SUCCEEDED),
+            ]
