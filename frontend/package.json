@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "vite",
     "test": "playwright test",
+    "test:ac09": "ADC_AC09=1 playwright test",
     "build": "tsc --noEmit && vite build"
   },
   "dependencies": {
