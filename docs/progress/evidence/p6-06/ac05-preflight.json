@@ -1,0 +1,7 @@
+{
+  "correlation_id": "p6-02-c656a5fb-faa2-4d77-b97a-da3e80d3d6b6",
+  "started_at_utc": "2026-12-09T10:15:03.287223+00:00",
+  "adc_commit": "65c00f0cb2bb63b572fe989399fa4f855d041d9e",
+  "status": "NOT_RUN",
+  "reason": "GEMINI_API_KEY is unset or empty"
+}
