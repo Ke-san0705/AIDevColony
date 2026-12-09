@@ -80,13 +80,21 @@ python -m backend live-discover --db discovery.db --policy /path/to/live-policy.
 ```
 
 コマンドは fixture の正しさとテストカバレッジの改善を目標として登録する。
-既存のテストケースを実行し、テスト対象になっていない関数を調べ、その結果から
-課題を生成する。各課題を個別の tick として処理し、失敗時はポリシーと予算の
-範囲内で修正・再評価する。fixture の実行は信頼側で定義した Python の構造と
-宣言的なケースに限定する。テストはクローン内で最小限の環境変数を使い、
-ネットワークを遮断して最大 5 秒で実行する。実行環境には Linux と
-`libseccomp.so.2`（Debian/Ubuntu では `libseccomp2`）が必要。
-ネットワーク遮断を有効にできない場合、検証は不合格になる。
+レビュー済みのソースと宣言的なケースから境界値とカバレッジを調べ、各課題を
+個別の tick として処理する。ベースライン、候補、統合後のテストは、ローカルの
+rootless Docker コンテナで実行する。Docker ソケットは
+`${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/docker.sock` と
+`/var/run/docker.sock` の順で確認する。使用するデーモンにイメージを事前取得する。
+
+```sh
+docker pull python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64
+```
+
+コンテナには信頼済みの検証スクリプトと正規化済みの fixture だけを標準入力で渡す。
+ネットワークを切り、非 root・読み取り専用で実行し、ホストのクローンやソケットは
+マウントしない。Docker の確認から検証まで最大 5 秒。rootless Docker や
+イメージを利用できない場合は課題を `BLOCKED` にし、
+`verification.completed` の `reason` に理由を記録する。
 
 `--evidence` には新規ディレクトリを指定する。そこに作成するローカル Git の
 `main` には基準スナップショットと検証・レビューが両方合格したコミットが残る。

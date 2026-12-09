@@ -21,6 +21,30 @@ from scripts.validate_ac03 import extract_handoffs
 from scripts import validate_ac05
 
 
+@pytest.fixture(autouse=True)
+def docker_cli_for_discovery_tests(tmp_path, monkeypatch):
+    if os.environ.get("ADC_TEST_ROOTLESS_DOCKER") == "1":
+        return
+    # Exercise the runner's stdin and result protocol on hosts without Docker.
+    # The real boundary is exercised by running with ADC_TEST_ROOTLESS_DOCKER=1.
+    cli = tmp_path / "docker"
+    cli.write_text(f"""#!{sys.executable}
+import os
+import sys
+
+operation = sys.argv[3]
+if operation == "info":
+    print('["name=rootless"]')
+elif operation == "run":
+    index = sys.argv.index("python")
+    os.execve(sys.executable, [sys.executable, *sys.argv[index + 1:]], {{"PATH": os.defpath}})
+elif operation != "rm":
+    sys.exit(125)
+""")
+    cli.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ.get('PATH', os.defpath)}")
+
+
 @pytest.fixture
 def live_policy():
     return load_policy().model_copy(update={
@@ -352,8 +376,13 @@ import socket
 def probe(_):
     # Python may add LC_CTYPE during locale coercion.
     assert set(os.environ) <= {{"PATH", "LC_CTYPE"}}
-    assert os.environ["PATH"] == {os.defpath!r}
-    assert os.getcwd() == {str(tmp_path)!r}
+    assert os.getcwd() == "/"
+    if {os.environ.get("ADC_TEST_ROOTLESS_DOCKER") == "1"!r}:
+        assert os.getuid() == os.getgid() == 65534
+        assert not os.path.exists({str(tmp_path)!r})
+        assert not os.path.exists("/var/run/docker.sock")
+        assert os.statvfs("/").f_flag & os.ST_RDONLY
+        assert set(os.listdir("/sys/class/net")) == {{"lo"}}
     for family in (socket.AF_INET, socket.AF_INET6, socket.AF_UNIX):
         try:
             socket.socket(family)
@@ -364,7 +393,7 @@ def probe(_):
     return True
 """
     report, failures = discovery.verify_worktree(
-        tmp_path, (source, [("probe", 0, True)]), 2, require_coverage=False,
+        tmp_path, (source, [("probe", 0, True)]), 5, require_coverage=False,
     )
     assert report.exit_code == 0
     assert failures == []
@@ -372,7 +401,7 @@ def probe(_):
 
 def test_verification_timeout_yields_a_failed_report(tmp_path):
     report, failures = discovery.verify_worktree(
-        tmp_path, ("while True: pass", []), 0.1, require_coverage=False,
+        tmp_path, ("while True: pass", []), 3, require_coverage=False,
     )
     assert report.exit_code == 124
     assert failures == ["test_timeout"]
@@ -517,7 +546,8 @@ def test_redelivery_after_live_authentication_failure(tmp_path):
     assert first.returncode == 1
     assert json.loads(first.stdout) == {"mode": "live", "error": "GeminiError"}
     before = discovery_snapshot(db, evidence)
-    assert [len(items) for items in before] == [2, 1, 1]
+    assert [len(items) for items in before] == [5, 1, 1]
+    assert "verification.completed" in [event_type for _, _, event_type in before[0]]
 
     second = run_delivery(db, evidence, policy, "missing-key")
     assert second.returncode == 1
@@ -802,3 +832,30 @@ def test_comparison_reserves_both_slots_before_provider_calls(tmp_path, live_pol
     assert result["reason"] == "concurrent runs limit reached"
     assert store.read(discovery.PROJECT) == []
     assert not evidence.exists()
+
+
+def test_discovery_records_isolation_block_before_provider(tmp_path, live_policy, monkeypatch):
+    from backend import isolation_runner
+
+    def missing_docker(command, *args, **kwargs):
+        assert command[3] == "info"
+        raise FileNotFoundError
+
+    def unexpected_provider(*args):
+        pytest.fail("provider called without required isolation")
+
+    monkeypatch.setattr(isolation_runner, "_docker", missing_docker)
+    monkeypatch.setattr(discovery, "GeminiAdapter", unexpected_provider)
+    store = EventStore(tmp_path / "blocked.db", reduce_tick)
+    result = discovery.run_discovery(store, live_policy, tmp_path / "evidence")
+    events = store.read(discovery.PROJECT)
+    verification, = [event for event in events if event.type == "verification.completed"]
+    assert verification.schema_version == 1
+    assert verification.payload["stage"] == "baseline"
+    assert verification.payload["passed"] is False
+    assert verification.payload["reason"] == "docker_cli_missing"
+    assert [event.payload["to"] for event in events if event.type == "task.state.changed"] == [
+        "RUNNING", "BLOCKED",
+    ]
+    assert result["completed"] == []
+    assert not any(event.type == "integration.completed" for event in events)

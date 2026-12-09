@@ -15,7 +15,7 @@
 | AC-07 | 停止後に新規作業が起動せず、所有プロセスが回収される。再開は許可条件を満たす | P1（一部 P5） | 停止時刻、起動拒否、残留確認、再開証拠 | NOT_RUN | 別起動で停止を維持し、明示再開後に課題を取得。製品による稼働中プロセスの回収と実 Actions の証拠は未取得。[P5-04 の判定根拠](#p5-04-の判定根拠issue-52) [P5-06 証拠パック](evidence/p5-06/README.md#ac-の判定根拠) [P6-06](#p6-06-の判定根拠issue-66) |
 | AC-08 | 呼び出し・並行数・時間等の制限を超えない。認証失敗・予算枯渇時に安全停止/待機する | P1 | 境界値・競合・異常系テスト | PASS | ローカルの live CLI で呼び出し数・並行枠・期限の超過時の待機、実行中の期限切れと認証情報欠落時の停止を確認。費用は `unknown`。[P5-05 の判定根拠](#p5-05-の判定根拠issue-53) [P5-06 証拠パック](evidence/p5-06/README.md#ac-の判定根拠) |
 | AC-09 | 実イベントと UI の表示が一致し、接続断・再接続・リプレイでも整合する | P4 | E2E、録画/スクリーンショット、イベント ID | PASS | DEMO と live の両方で E2E が成功。live は P3-06 の記録済み live-discover SQLite（相関 ID c5d6d50a-de09-48eb-a0fb-e9eab85c69e5）で実施。[P4-06 の判定根拠](#p4-06-の判定根拠issue-42) |
-| AC-10 | 未信頼入力からの秘密取得、許可外パス変更、権限変更、無許可公開を拒否する | P1／P3／P6 | 隔離・権限・命令注入の否定テスト | NOT_RUN | P6-03 で実ポリシー・候補クローンに対する否定テストが成功。Cloud で検証器をコンテナ実行できることを確認。監視側 VM の調査は BLOCKED。通常の候補検証経路への強い隔離の組み込みと、隔離下での AC 全体の検証は未実施。[P6-03 の判定根拠](#p6-03-の判定根拠issue-63) [P6-06](#p6-06-の判定根拠issue-66) |
+| AC-10 | 未信頼入力からの秘密取得、許可外パス変更、権限変更、無許可公開を拒否する | P1／P3／P6／P7 | 隔離・権限・命令注入の否定テスト | NOT_RUN | P6-03 の否定テストと、P7-03 の製品経路でのコンテナ隔離を確認。未信頼入力から隔離下の製品フローまでを通す AC 全体の試験は未実施。[P7-03 の判定根拠](#p7-03-の判定根拠issue-74) |
 | AC-11 | 有益な課題がなければ待機し、条件変化で再開する | P1（待機）／P5（再開トリガー） | 待機イベント、再起動トリガー、再開結果 | NOT_RUN | ローカルの別起動で空キューの待機と課題投入後の処理を確認。実 Actions の再起動トリガーと実作業結果は未取得。[P5-04 の判定根拠](#p5-04-の判定根拠issue-52) [P5-06 証拠パック](evidence/p5-06/README.md#ac-の判定根拠) [P6-06](#p6-06-の判定根拠issue-66) |
 | AC-12 | UI を閉じても worker/Actions が許可範囲で処理を進め、別起動を跨いで状態を維持する | P5 | ブラウザ閉鎖、別 job ID、永続状態の証拠 | NOT_RUN | UI を起動せず、別プロセスの tick 間で `adc-state` による状態の継続を確認。実 Actions の別 job とブラウザ閉鎖の証拠は未取得。[P5-03 の判定根拠](#p5-03-の判定根拠issue-51) [P5-06 証拠パック](evidence/p5-06/README.md#ac-の判定根拠) [P6-06](#p6-06-の判定根拠issue-66) |
 
@@ -571,3 +571,30 @@ mock の結果は証拠に含まない。
 | AC | 判定 | 根拠 |
 | --- | --- | --- |
 | AC-05 | PASS | 実 Gemini API で成功した run を同一引数で再配信し、イベント列・Git ref・コミット列・統合イベント・provider 利用記録・CLI サマリーがすべて一致した（再配信は保存済みサマリーを返し、終了コード 0）。二重の外部操作は発生していない。 |
+
+
+## P7-03 の判定根拠（Issue #74）
+
+**AC-10 全体は NOT_RUN。** 2026-12-09 JST に、P6-03 の否定テストを再実行し、
+Codex Cloud の rootless Docker 29.9.2 で製品の検証経路も実測した。否定テストは
+実ポリシー、SQLite、Git の拒否と副作用を検証した。別のテストでは、決定的な候補と
+レビューで `live-discover` のベースライン、候補、統合後の検証を実コンテナで実行した。
+未信頼入力を製品フローに投入し、拒否と隔離を一続きに検証する AC 全体の試験は未実施。
+
+| 確認項目 | 根拠 |
+| --- | --- |
+| コンテナ経路 | 非 root、読み取り専用のルート、ループバックのみ、ソケット作成拒否、親の環境変数・ホストの作業ディレクトリ・Docker ソケットにアクセスできないことを実測。 |
+| BLOCKED 経路 | 自動テストで CLI 不在、デーモン接続不可、rootful のみ、コンテナ起動失敗を確認。CLI 不在時の製品フローでは v1 の `verification.completed` に理由が残り、課題が `BLOCKED` になり、provider 呼び出しも統合も行われなかった。 |
+| 監視側 VM | 今回の実測対象は Codex Cloud。監視側 VM 上の製品経路は未検証。 |
+
+```sh
+env -u GEMINI_API_KEY python -m pytest -q
+env -u GEMINI_API_KEY ADC_TEST_ROOTLESS_DOCKER=1 python -m pytest -q \
+  tests/test_prompt_injection.py \
+  tests/test_discovery.py::test_verification_child_has_minimal_environment_and_no_sockets \
+  tests/test_discovery.py::test_verification_timeout_yields_a_failed_report \
+  tests/test_discovery.py::test_goal_discovers_repairs_and_keeps_git_evidence
+```
+
+全体 479 件成功（Starlette の非推奨警告 1 件）。実コンテナを有効にした対象試験は
+42 件成功。Gemini API は使用していない。
