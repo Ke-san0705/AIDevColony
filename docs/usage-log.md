@@ -39,3 +39,4 @@ Gemini API の使用量（usageMetadata）を記録する台帳。
 | 2026-12-09 17:2x JST | PR #58（Issue #52）Gemini 評価 | gemini-3.5-flash | 1186 | 525 | 3072 | 思考トークン 1361。評価結果：マージ可・指摘なし。PR #58 をマージ（3dee22dd） |
 | 2026-12-09 17:4x JST | PR #59（Issue #53）Gemini 評価（1回目） | gemini-3.5-flash | 未記録 | 未記録 | 未記録 | 思考トークン未記録。評価結果：マージ可・[低] 指摘1件（`candidate_directory` の `sleep` ガード）のみ。実コードで確認したところ誤検出のためマージ可と判断。使用量は出力の切り捨てにより usageMetadata を取得できず未記録 |
 | 2026-12-09 17:4x JST | PR #59（Issue #53）Gemini 評価（2回目） | gemini-3.6-flash（指定は gemini-3.5-flash） | 9973 | 998 | 13248 | 思考トークン 2277。評価結果：マージ可・指摘なし。PR #59 をマージ（6b82bd72） |
+| 2026-12-09 17:5x JST | PR #60（Issue #54）Gemini 評価 | gemini-3.6-flash（指定は gemini-3.5-flash） | 1564 | 701 | 3936 | 思考トークン 1671。評価結果：マージ可・指摘なし。PR #60 をマージ（13567b7c） |
