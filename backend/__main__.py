@@ -1,4 +1,4 @@
-"""Local entry point for one tick on an existing SQLite project."""
+"""Local commands for the ADC backend."""
 
 import argparse
 import json
@@ -35,7 +35,20 @@ def main() -> int:
     discover.add_argument("--db", type=Path, required=True)
     discover.add_argument("--policy", type=Path, required=True)
     discover.add_argument("--evidence", type=Path, required=True, help="new directory for the fixture Git history")
+    serve = commands.add_parser("serve", help="serve the local read-only API")
+    serve.add_argument("--db", type=Path, required=True)
+    serve.add_argument("--port", type=int, default=8765)
     args = parser.parse_args()
+    if args.command == "serve":
+        if not 1 <= args.port <= 65535:
+            serve.error("--port must be between 1 and 65535")
+        import uvicorn
+
+        from backend.api import create_app
+
+        uvicorn.run(create_app(args.db), host="127.0.0.1", port=args.port)
+        return 0
+
     mode = LIVE_MODE if args.command in {"live-sessions", "live-discover"} else DEMO_MODE
 
     exit_code = 0
