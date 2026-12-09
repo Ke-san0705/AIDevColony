@@ -124,11 +124,12 @@
 
 - P6 開始（2026-12-09）：P6 設計案（docs/design/p6-design-2026-12-09.md）をユーザーの新ルール「設計案ができたら本人の判断を待たず、即開発を開始する」により承認扱いで開始。BACKLOG に P6-01〜06 を追加し、Issue を作成した。残る未検証 AC（03・05・07・10・11・12）の実証と、比較実験（experiment_group_id）の実装。Codex／Muse の製品内 adapter 化は P6 では実装しない（設計案の判断2）
 - P6-01 完了（2026-12-09）：PR #67 をマージ（ba524292）、Issue #61 は自動クローズ。テスト 417 件成功（CI check-runs 2件とも success）、Playwright 3 件成功（PR 本文申告）。Gemini 評価（gemini-3.5-flash、10,626 トークン）マージ可・指摘なし。Cloud で live-discover（ac03-handoff）を実行したが GEMINI_API_KEY 未設定で認証前チェックにより終了コード 1、推薦・引き渡しは観測されず、AC-03 は NOT_RUN のまま VALIDATION.md に判定根拠を記録（Issue の受入条件どおり）。自動テストの結果は live 判定に使用していない
+- P6-02 完了（2026-12-09）：PR #68 をマージ（f31e70d6）、Issue #62 は自動クローズ。テスト 417 件成功（CI check-runs 2件とも success、監視側ローカル再実行でも 417 passed）。Gemini 評価（gemini-3.6-flash、8,818 トークン）マージ可・指摘なし。Cloud で採取スクリプトを実行したが GEMINI_API_KEY 未設定で終了コード 2、実 Gemini API の通信・再配信は未実施のため AC-05 は NOT_RUN のまま VALIDATION.md に判定根拠を記録（Issue の受入条件どおり）。テストデータは live 証拠に含めていない
 
 | タスク | Issue | 状態 |
 |---|---|---|
 | P6-01 AC-03 の live 実証 | #61 | 完了（PR #67 マージ、2026-12-09） |
-| P6-02 AC-05 の live 実証 | #62 | 未着手 |
+| P6-02 AC-05 の live 実証 | #62 | 完了（PR #68 マージ、2026-12-09） |
 | P6-03 AC-10 の全体判定 | #63 | 未着手 |
 | P6-04 比較実験（experiment_group_id）の実装 | #64 | 未着手 |
 | P6-05 実 Actions 証拠の取得 | #65 | 未着手 |
