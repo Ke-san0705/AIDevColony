@@ -46,7 +46,7 @@ def main() -> int:
 
         from backend.api import create_app
 
-        uvicorn.run(create_app(args.db), host="127.0.0.1", port=args.port)
+        uvicorn.run(create_app(args.db), host="127.0.0.1", port=args.port, proxy_headers=False)
         return 0
 
     mode = LIVE_MODE if args.command in {"live-sessions", "live-discover"} else DEMO_MODE

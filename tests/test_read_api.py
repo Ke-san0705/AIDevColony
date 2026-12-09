@@ -3,6 +3,7 @@ import socket
 import subprocess
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -225,3 +226,77 @@ def test_openapi_matches_documented_contract(tmp_path):
     contract = json.loads(doc.split("```json\n", 1)[1].split("\n```", 1)[0])
     with TestClient(create_app(tmp_path / "unused.db")) as client:
         assert client.get("/openapi.json").json() == contract
+
+
+def test_project_commands_are_atomic_and_idempotent(seeded):
+    store, _ = seeded
+    base = f"/api/projects/{PROJECT}"
+    first_cursor = store.rebuild(PROJECT).sequence
+    options = {"base_url": "http://localhost", "client": ("127.0.0.1", 50000)}
+    with TestClient(create_app(store.path), **options) as client:
+        pause = {"command": "pause", "idempotency_key": "pause-1"}
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            responses = list(pool.map(lambda _: client.post(base + "/commands", json=pause), range(2)))
+        assert [response.status_code for response in responses] == [200, 200]
+        paused = responses[0].json()
+        assert responses[1].json() == paused
+        assert paused["type"] == "system.paused"
+        assert paused["payload"]["to"] == "PAUSED"
+
+        for command, expected in [("resume", "RUNNING"), ("stop", "STOPPED")]:
+            response = client.post(base + "/commands", json={"command": command, "idempotency_key": command})
+            assert response.status_code == 200
+            assert response.json()["payload"]["to"] == expected
+
+        goal = {"command": "set_goal", "idempotency_key": "goal-1", "goal": "New objective"}
+        changed = client.post(base + "/commands", json=goal)
+        assert changed.status_code == 200
+        assert changed.json()["payload"] == {"command": "set_goal", "goal": "New objective"}
+
+    with TestClient(create_app(store.path), **options) as client:
+        assert client.post(base + "/commands", json=pause).json() == paused
+        assert client.post(base + "/commands", json=goal).json() == changed.json()
+        assert client.post(base + "/commands", json={**goal, "goal": "Different"}).status_code == 409
+        assert client.get("/api/projects").json()[0]["state"] == "STOPPED"
+        assert client.get("/api/projects").json()[0]["goal"] == "New objective"
+        assert client.get(base + "/snapshot/ui").json()["goal"]["event_id"] == changed.json()["event_id"]
+        audits = client.get(base + "/events", params={"after": first_cursor}).json()["events"]
+        assert [event["type"] for event in audits] == [
+            "system.paused", "system.resumed", "system.paused", "run.checkpointed",
+        ]
+        assert all(event["source"] == "local_operator" for event in audits)
+
+
+def test_command_validation_and_local_access(seeded):
+    store, _ = seeded
+    path = f"/api/projects/{PROJECT}/commands"
+    body = {"command": "pause", "idempotency_key": "pause"}
+    cursor = store.rebuild(PROJECT).sequence
+    with TestClient(create_app(store.path), base_url="http://localhost",
+                    client=("127.0.0.1", 50000)) as client:
+        for invalid in ({"command": "pause"}, {**body, "idempotency_key": " "},
+                        {**body, "command": "restart"}, {**body, "command": "set_goal"},
+                        {**body, "command": "set_goal", "goal": "Bearer dummy-secret"}):
+            assert client.post(path, json=invalid).status_code == 422
+        assert client.post(path, json=body, headers={"Origin": "https://other.example"}).status_code == 403
+        assert client.post(path, json=body, headers={"Host": "other.example"}).status_code == 403
+        assert client.post(path, content=json.dumps(body)).status_code == 415
+        assert client.post("/api/projects/unknown/commands", json=body).status_code == 404
+    with TestClient(create_app(store.path), base_url="http://localhost",
+                    client=("192.0.2.10", 50000)) as client:
+        assert client.post(path, json=body).status_code == 403
+    assert store.read(PROJECT, after=cursor) == []
+
+
+@pytest.mark.parametrize("state", ["BUDGET_EXHAUSTED", "DEGRADED"])
+def test_commands_preserve_recovery_required_state(tmp_path, state):
+    store = EventStore(tmp_path / "control.db", reduce_tick)
+    store.create_project(PROJECT, repo_ref="local/demo", goal="demo", default_branch="main", state=state)
+    with TestClient(create_app(store.path), base_url="http://localhost",
+                    client=("127.0.0.1", 50000)) as client:
+        for command in ("resume", "pause", "stop"):
+            response = client.post(f"/api/projects/{PROJECT}/commands",
+                                   json={"command": command, "idempotency_key": command})
+            assert response.status_code == 409
+        assert client.get("/api/projects").json()[0]["state"] == state
+    assert store.read(PROJECT) == []

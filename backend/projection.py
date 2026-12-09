@@ -72,6 +72,7 @@ class ProjectView(BaseModel):
     discussions: dict[str, DiscussionView] = Field(default_factory=dict)
     budget: BudgetView = Field(default_factory=BudgetView)
     organization_state: Fact[OrganizationState] | None = None
+    goal: Fact[str] | None = None
     activity_state: Fact[str] | None = None
     mode: Fact[EventMode] | None = None
     last_sync_cursor: int = 0
@@ -349,6 +350,9 @@ def project_events(events: Iterable[Event]) -> ProjectView:
                      else _ORGANIZATION_STATES[event.type])
             view.organization_state = _fact(event, state)
         elif event.type == EventType.RUN_CHECKPOINTED and event.agent_id is None:
+            if event.source == "local_operator" and event.payload.get("command") == "set_goal":
+                if goal := _text(event.payload.get("goal")):
+                    view.goal = _fact(event, goal)
             if activity_state := _text(event.payload.get("state")):
                 view.activity_state = _fact(event, activity_state)
 

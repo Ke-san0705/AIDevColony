@@ -6,13 +6,13 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
-from typing import cast
+from typing import Literal, cast
 from uuid import uuid4
 
 from pydantic import JsonValue, TypeAdapter
 
 from backend.event_store import EventStore
-from backend.events import EventDraft, EventMode, EventType, NonBlank
+from backend.events import Event, EventDraft, EventMode, EventType, NonBlank
 from backend.execution_control import ExecutionStopped
 from backend.state_machine import (
     LEASED_TASK_STATES,
@@ -195,6 +195,60 @@ class Coordinator:
             return target
 
         return OrganizationState(self._once(idempotency_key, ["organization", target], transition))
+
+    def project_command(
+        self, command: Literal["pause", "resume", "stop", "set_goal"],
+        *, idempotency_key: str, goal: str | None = None,
+    ) -> Event:
+        """Commit the admission flag or goal together with its v1 audit event."""
+
+        def apply(db: sqlite3.Connection) -> dict[str, JsonValue]:
+            current = self._organization_state(db)
+            target = current
+            payload: dict[str, JsonValue] = {"command": command}
+            if command == "set_goal":
+                if goal is None:
+                    raise ValueError("set_goal requires a goal")
+                db.execute("UPDATE projects SET goal = ? WHERE project_id = ?",
+                           (goal, self._project_id))
+                payload["goal"] = goal
+                event_type = EventType.RUN_CHECKPOINTED
+            else:
+                target, intermediate, event_type = {
+                    "pause": (OrganizationState.PAUSED, OrganizationState.PAUSING, EventType.SYSTEM_PAUSED),
+                    "resume": (OrganizationState.RUNNING, None, EventType.SYSTEM_RESUMED),
+                    "stop": (OrganizationState.STOPPED, OrganizationState.STOPPING, EventType.SYSTEM_PAUSED),
+                }[command]
+                if current != target:
+                    if current in (OrganizationState.BUDGET_EXHAUSTED, OrganizationState.DEGRADED):
+                        raise InvalidTransition("project requires recovery before changing its admission state")
+                    if intermediate is not None and current != intermediate:
+                        require_organization_transition(current, intermediate)
+                        require_organization_transition(intermediate, target)
+                    else:
+                        require_organization_transition(current, target)
+                    db.execute("UPDATE projects SET state = ? WHERE project_id = ?",
+                               (target, self._project_id))
+                payload.update({"from": current, "to": target})
+
+            latest = db.execute(
+                "SELECT mode FROM events WHERE project_id = ? ORDER BY sequence DESC LIMIT 1",
+                (self._project_id,),
+            ).fetchone()
+            event = self._store._append(db, EventDraft(
+                schema_version=1,
+                event_id=str(uuid4()),
+                timestamp=self._now(),
+                type=event_type,
+                project_id=self._project_id,
+                source="local_operator",
+                mode=latest["mode"] if latest else self._mode,
+                payload=payload,
+            ))
+            return event.model_dump(mode="json")
+
+        result = self._once(idempotency_key, ["project_command", command, goal], apply)
+        return Event.model_validate(result)
 
     def _next_candidate(
         self, db: sqlite3.Connection, states: tuple[TaskState, ...],

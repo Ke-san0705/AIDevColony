@@ -229,8 +229,9 @@ def run_discovery(store: EventStore, policy: PolicyConfig, evidence: Path) -> di
         if project is None:
             store.create_project(PROJECT, repo_ref=REPOSITORY, default_branch=BRANCH,
                                  goal=GOAL, state=OrganizationState.RUNNING)
-        elif tuple(project) != (REPOSITORY, BRANCH, GOAL):
+        elif (project["repo_ref"], project["default_branch"]) != (REPOSITORY, BRANCH):
             raise PolicyDenied("existing project does not match the discovery fixture")
+        goal = GOAL if project is None else project["goal"]
 
     evidence = evidence.resolve()
     evidence.mkdir(mode=0o700)
@@ -320,7 +321,7 @@ def run_discovery(store: EventStore, policy: PolicyConfig, evidence: Path) -> di
         try:
             recover_candidates(pool, emit)
             proposal = call(planner, "propose",
-                            f"{GOAL}\nObserved at {base_sha}: {finding.evidence}. "
+                            f"{goal}\nObserved at {base_sha}: {finding.evidence}. "
                             f"Produce criteria for {finding.path}. {finding.criterion}")
             criteria = (finding.criterion, *proposal.criteria)
             emit(EventType.TASK_PROPOSED, {
@@ -460,7 +461,7 @@ def run_discovery(store: EventStore, policy: PolicyConfig, evidence: Path) -> di
 
     git(evidence, "switch", "main")
     summary = {
-        "mode": "live", "correlation_id": correlation_id, "goal": GOAL,
+        "mode": "live", "correlation_id": correlation_id, "goal": goal,
         "completed": completed, "discovered": len(findings), "head_sha": base_sha,
         "checkpoint_sequences": checkpoint_sequences,
     }

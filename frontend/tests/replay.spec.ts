@@ -48,6 +48,11 @@ test('seeks and replays projected WAITING at the selected speed using only reads
   await page.getByLabel('個体を選択').selectOption('worker');
   await timeline.getByRole('button', { name: 'リプレイを開く' }).click();
   await expect(timeline.getByText('カーソル 1')).toBeVisible();
+  const controls = page.getByRole('group', { name: 'プロジェクト制御' });
+  for (const label of ['一時停止', '再開', '停止']) {
+    await expect(controls.getByRole('button', { name: label, exact: true })).toBeDisabled();
+  }
+  await expect(page.getByRole('button', { name: '目標を更新' })).toHaveCount(0);
   await expect(page.getByRole('region', { name: '会話・意思決定' })).not.toContainText('承認');
 
   const seek = timeline.getByRole('slider', { name: '再生位置' });
@@ -81,4 +86,32 @@ test('seeks and replays projected WAITING at the selected speed using only reads
   await expect(timeline.getByRole('button', { name: 'リプレイを開く' })).toBeVisible();
   expect(reads).toEqual(['1', '4', '5', '7', '8']);
   expect(unexpected).toEqual([]);
+});
+
+test('sends local commands and displays their audited results', async ({ page }) => {
+  await page.goto('/');
+  const controls = page.getByRole('group', { name: 'プロジェクト制御' });
+  const state = page.locator('header .metrics dd').first();
+  const pause = controls.getByRole('button', { name: '一時停止', exact: true });
+
+  await expect(pause).toBeEnabled();
+  const paused = page.waitForResponse(response => response.url().endsWith('/commands'));
+  await pause.click();
+  expect((await paused).status()).toBe(200);
+  await expect(state).toHaveText('一時停止');
+  await controls.getByRole('button', { name: '再開', exact: true }).click();
+  await expect(state).toHaveText('待機 (WAITING)');
+  await controls.getByRole('button', { name: '停止', exact: true }).click();
+  await expect(state).toHaveText('停止');
+
+  const goal = 'ブラウザーから更新した目標';
+  await page.getByLabel('新しい目標').fill(goal);
+  await page.getByRole('button', { name: '目標を更新' }).click();
+  await expect(page.locator('main > .goal')).toContainText(goal);
+
+  const response = await page.request.get('/api/projects/replay/events?after=8');
+  expect(response.ok()).toBe(true);
+  const { events } = await response.json();
+  expect(events.map((event: { payload: { command: string } }) => event.payload.command))
+    .toEqual(['pause', 'resume', 'stop', 'set_goal']);
 });

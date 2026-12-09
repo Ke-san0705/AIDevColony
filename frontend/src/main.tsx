@@ -1,10 +1,15 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ColonyMap } from './ColonyMap';
 import { statusLabel, time, useColony } from './colony';
 import { AgentDetails, Discussions, githubRepository } from './Details';
 import { Timeline, useReplay } from './Timeline';
 import './style.css';
+
+type Command = 'pause' | 'resume' | 'stop' | 'set_goal';
+const controls = [
+  ['pause', '一時停止'], ['resume', '再開'], ['stop', '停止'],
+] as const;
 
 function App() {
   const { project, view: liveView, timeline, connection, syncedAt, empty } = useColony();
@@ -15,6 +20,43 @@ function App() {
   const repo = githubRepository(project?.repo_ref);
   const [selected, select] = useState('');
   const [motion, setMotion] = useState(true);
+  const [goalInput, setGoalInput] = useState('');
+  const [sending, setSending] = useState(false);
+  const [commandMessage, setCommandMessage] = useState('');
+  const delivery = useRef<{ request: string; key: string; sending: boolean } | null>(null);
+  const canControl = !!project && !replaying && connection === 'connected' &&
+    liveView?.mode?.value !== 'replay';
+  const goal = view?.goal?.value ?? (replaying ? undefined : project?.goal);
+
+  async function send(command: Command, newGoal?: string) {
+    if (!canControl || !project || delivery.current?.sending) return;
+    const url = '/api/projects/' + encodeURIComponent(project.project_id) + '/commands';
+    const request = JSON.stringify({ url, command, goal: newGoal });
+    const key = delivery.current?.request === request ? delivery.current.key : crypto.randomUUID();
+    delivery.current = { request, key, sending: true };
+    setSending(true);
+    setCommandMessage('');
+    try {
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ command, goal: newGoal, idempotency_key: key }),
+      });
+      if (response.status < 500) delivery.current = null;
+      if (!response.ok) {
+        setCommandMessage(`操作を適用できませんでした (HTTP ${response.status})`);
+        return;
+      }
+      if (command === 'set_goal') setGoalInput('');
+      setCommandMessage('操作を記録しました。');
+    } catch {
+      setCommandMessage('操作結果を確認できません。同じ操作を再送できます。');
+    } finally {
+      if (delivery.current) delivery.current.sending = false;
+      setSending(false);
+    }
+  }
+
   const agents = view?.agents ?? {};
   const agent = Object.hasOwn(agents, selected) ? agents[selected] : undefined;
   const stale = !replaying && connection === 'disconnected';
@@ -38,9 +80,14 @@ function App() {
         <div><dt>予算残量</dt><dd>{view?.budget.remaining ? JSON.stringify(view.budget.remaining.value) : '記録なし'}</dd></div>
         <div><dt>最終同期</dt><dd>{syncedAt ? time(syncedAt) : '未同期'}</dd></div>
       </dl>
+      <div className="heading-actions" role="group" aria-label="プロジェクト制御">
+        {controls.map(([command, label]) => <button key={command} type="button"
+          disabled={!canControl || sending} onClick={() => void send(command)}>{label}</button>)}
+      </div>
+      {commandMessage && <p role="status">{commandMessage}</p>}
     </header>
     <main>
-      {project?.goal && <p className="goal"><strong>目標</strong> {project.goal}</p>}
+      {goal && <p className="goal"><strong>目標</strong> {goal}</p>}
       <p className={stale ? 'connection disconnected' : 'connection'} role="status">
         {replaying ? '履歴の読み取り専用リプレイ' : stale ? '⚠ 接続切断 · 状態未確認 · 最終同期時点の表示' : connection === 'connecting' ? '接続中…' : '● 接続済み'}
       </p>
@@ -57,6 +104,18 @@ function App() {
           <ColonyMap agents={agents} selected={agent ? selected : ''} select={select} stale={stale} motion={motion && !stale && !replaying} />
         </section>
         <aside className="sidebar">
+          {project && !replaying && <section className="panel" aria-labelledby="goal-title">
+            <div className="panel-heading"><h2 id="goal-title">プロジェクトの目標</h2></div>
+            <form className="panel-body goal-form" onSubmit={event => {
+              event.preventDefault();
+              if (goalInput.trim()) void send('set_goal', goalInput.trim());
+            }}>
+              <label htmlFor="project-goal">新しい目標</label>
+              <textarea id="project-goal" value={goalInput} maxLength={2048}
+                disabled={!canControl || sending} onChange={event => setGoalInput(event.target.value)} />
+              <button disabled={!canControl || sending || !goalInput.trim()}>目標を更新</button>
+            </form>
+          </section>}
           <section className="panel" aria-labelledby="agent-title">
             <div className="panel-heading"><h2 id="agent-title">個体の詳細</h2></div>
             <AgentDetails id={selected} agent={agent} view={view} events={events} stale={stale} repo={repo} />
