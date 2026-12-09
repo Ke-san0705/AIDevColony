@@ -1,24 +1,29 @@
-"""Read-only HTTP API for a local ADC event store."""
+"""HTTP API for local observation and project control."""
 
 import asyncio
 import sqlite3
 from collections.abc import AsyncIterator
 from datetime import UTC, date, datetime
+from ipaddress import ip_address
 from pathlib import Path
 from time import monotonic
 from typing import Annotated, Literal
+from urllib.parse import urlsplit
 
-from fastapi import APIRouter, FastAPI, Header, Query, Request
+from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, JsonValue
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
 
-from backend.event_store import MAX_SEQUENCE, Snapshot
-from backend.events import Event, NonBlank
+from backend.coordinator import Coordinator, IdempotencyConflict
+from backend.event_store import MAX_SEQUENCE, EventStore, Snapshot
+from backend.events import Event, EventDraft, NonBlank
 from backend.projection import ProjectView, project_events
 from backend.read_repository import AmbiguousEntity, Entity, ReadRepository
+from backend.state_machine import InvalidTransition
+from backend.tick import reduce_tick
 
 type JsonObject = dict[str, JsonValue]
 
@@ -41,6 +46,37 @@ class Project(BaseModel):
     policy_id: str | None
     default_branch: str
     state: str
+
+
+class ProjectCommand(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    command: Literal["pause", "resume", "stop", "set_goal"]
+    idempotency_key: Annotated[NonBlank, Field(max_length=128)]
+    goal: Annotated[NonBlank, Field(max_length=2048)] | None = None
+
+    @model_validator(mode="after")
+    def check_goal(self) -> "ProjectCommand":
+        if (self.command == "set_goal") != (self.goal is not None):
+            raise ValueError("goal is required only for set_goal")
+        if self.goal is not None:
+            EventDraft.validate_payload({"goal": self.goal})
+        return self
+
+
+def require_local_command(request: Request) -> None:
+    try:
+        peer = request.client.host if request.client else ""
+        host = urlsplit(str(request.url))
+        local = ip_address(peer).is_loopback and host.hostname in {"localhost", "127.0.0.1", "::1"}
+    except ValueError:
+        local = False
+    origin = request.headers.get("origin")
+    if not local or (origin is not None and origin != f"{host.scheme}://{host.netloc}"):
+        raise HTTPException(403, "Commands require a local, same-origin client.")
+    media_type = request.headers.get("content-type", "").partition(";")[0].strip().lower()
+    if media_type != "application/json":
+        raise HTTPException(415, "Commands require application/json.")
 
 
 class EventPage(BaseModel):
@@ -140,7 +176,7 @@ class EventStream(StreamingResponse):
 def create_app(db_path: Path) -> FastAPI:
     repository = ReadRepository(db_path)
     store = repository.store
-    app = FastAPI(title="AI Dev Colony Read API", version="1.0.0")
+    app = FastAPI(title="AI Dev Colony API", version="1.0.0")
     router = APIRouter(prefix="/api", responses=_UNAVAILABLE)
 
     @app.exception_handler(KeyError)
@@ -190,6 +226,25 @@ def create_app(db_path: Path) -> FastAPI:
         view = project_events(store.read(id, through=through))
         view.project_id = id
         return view
+
+    @router.post(
+        "/projects/{id}/commands",
+        dependencies=[Depends(require_local_command)],
+        responses={
+            **_PROJECT_ERRORS,
+            403: {"model": Error, "description": "Client or origin is not local."},
+            409: {"model": Error, "description": "Conflicting key or organization state."},
+            415: {"model": Error, "description": "Content type must be application/json."},
+        },
+    )
+    def command(id: NonBlank, body: ProjectCommand) -> Event:
+        """Apply a local command and return its persisted audit event."""
+        repository.require_project(id)
+        writer = EventStore(store.path, reduce_tick)
+        try:
+            return Coordinator(writer, id).project_command(**body.model_dump())
+        except (IdempotencyConflict, InvalidTransition) as error:
+            raise HTTPException(409, str(error)) from error
 
     def event_page(project_id: str, after: int) -> EventPage:
         repository.require_project(project_id)

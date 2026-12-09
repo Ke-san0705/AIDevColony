@@ -1,4 +1,4 @@
-# AI Dev Colony 読み取り API v1
+# AI Dev Colony API v1
 
 ```sh
 python -m pip install -r backend/requirements.txt
@@ -27,6 +27,19 @@ python -m backend serve --db demo.db --port 8765
 予算の呼び出し数は解放済み予約を含む。DB にポリシーが紐づいていない場合は
 `limits` と `consumption` が `null` になる。
 
+## ローカル制御
+
+`POST /api/projects/{id}/commands` は `application/json` を受け付ける。
+`command` は `pause`、`resume`、`stop`、`set_goal` のいずれか。
+空白以外の `idempotency_key`（最大 128 文字）は必須。
+`set_goal` には空白以外の `goal`（最大 2048 文字）も指定する。
+
+- 成功時は確定済みの v1 監査イベントを 200 で返す。プロジェクト内で同じキーと同じ入力を再送すると、元のイベントを返す。入力の異なるキーの再利用は 409。
+- `pause` と `stop` は新規のタスク開始・実行予約を拒否する。監査イベントはいずれも `system.paused` で、`payload.to` はそれぞれ `PAUSED` と `STOPPED`。進行中の処理は既存ランナーの期限と終了処理に従う。
+- `resume` は既存の予算・ポリシー制約のもとで新規実行の受付を再開し、`system.resumed` を記録する。予算枯渇・機能低下からの復旧が必要な場合や、許可されない状態遷移は 409。
+- `set_goal` は保存した目標を更新し、`payload.command: "set_goal"` を含む `run.checkpointed` を記録する。監査イベントの `source` は `local_operator`。
+- 制御リクエストの接続元と Host はループバックに限る。ブラウザーから送られる Origin が同一オリジンでない場合は 403。
+
 ## カーソルと SSE
 
 - 初回はスナップショットを読み、続きの `after` に `sequence` を指定する。
@@ -51,7 +64,7 @@ python -m backend serve --db demo.db --port 8765
 ```json
 {
   "openapi": "3.1.0",
-  "info": {"title": "AI Dev Colony Read API", "version": "1.0.0"},
+  "info": {"title": "AI Dev Colony API", "version": "1.0.0"},
   "paths": {
     "/api/projects/{id}/snapshot/ui": {
       "get": {
@@ -253,6 +266,107 @@ python -m backend serve --db demo.db --port 8765
           "422": {
             "description": "Request validation failed.",
             "content": {"application/json": {"schema": {"$ref": "#/components/schemas/InvalidRequest"}}}
+          }
+        }
+      }
+    },
+    "/api/projects/{id}/commands": {
+      "post": {
+        "summary": "Command",
+        "description": "Apply a local command and return its persisted audit event.",
+        "operationId": "command_api_projects__id__commands_post",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "title": "Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProjectCommand"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Event"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Event store unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Project or entity not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Request validation failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequest"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Client or origin is not local.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflicting key or organization state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Content type must be application/json.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         }
       }
@@ -1024,6 +1138,46 @@ python -m backend serve --db demo.db --port 8765
         ],
         "title": "OrganizationState"
       },
+      "ProjectCommand": {
+        "properties": {
+          "command": {
+            "type": "string",
+            "enum": [
+              "pause",
+              "resume",
+              "stop",
+              "set_goal"
+            ],
+            "title": "Command"
+          },
+          "idempotency_key": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Idempotency Key"
+          },
+          "goal": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2048,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Goal"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "command",
+          "idempotency_key"
+        ],
+        "title": "ProjectCommand"
+      },
       "ProjectView": {
         "properties": {
           "project_id": {
@@ -1065,6 +1219,16 @@ python -m backend serve --db demo.db --port 8765
             "anyOf": [
               {
                 "$ref": "#/components/schemas/Fact_OrganizationState_"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "goal": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Fact_str_"
               },
               {
                 "type": "null"

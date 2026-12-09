@@ -31,15 +31,16 @@ def run_live_sessions(store: EventStore, policy: PolicyConfig) -> dict[str, Json
 
     with store._atomic_write() as db:
         project = db.execute(
-            "SELECT repo_ref, default_branch FROM projects WHERE project_id = ?", (PROJECT,),
+            "SELECT repo_ref, default_branch, goal FROM projects WHERE project_id = ?", (PROJECT,),
         ).fetchone()
         if project is None:
             store.create_project(
                 PROJECT, repo_ref=REPOSITORY, default_branch=BRANCH,
                 goal=GOAL, state=OrganizationState.RUNNING,
             )
-        elif tuple(project) != (REPOSITORY, BRANCH):
+        elif (project["repo_ref"], project["default_branch"]) != (REPOSITORY, BRANCH):
             raise PolicyDenied("existing project does not match the live fixture")
+        goal = GOAL if project is None else project["goal"]
 
     planner = GeminiSession.open("planner")
     implementer = GeminiSession.open("implementer")
@@ -88,7 +89,7 @@ def run_live_sessions(store: EventStore, policy: PolicyConfig) -> dict[str, Json
         }, source="gemini_adapter")
 
     try:
-        plan = GeminiAdapter(planner).propose(planner.agent_id, GOAL, timeout_seconds=remaining())
+        plan = GeminiAdapter(planner).propose(planner.agent_id, goal, timeout_seconds=remaining())
         record(planner, "propose", plan)
         proposal = plan.value
         emit(EventType.TASK_PROPOSED, planner.agent_id, {

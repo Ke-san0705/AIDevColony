@@ -1,4 +1,4 @@
-"""Serve a temporary recorded history through the production read API."""
+"""Serve a temporary recorded history through the production API."""
 
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -18,7 +18,7 @@ def main():
         store = EventStore(db, reduce_tick)
         store.create_project(
             "replay", repo_ref="https://github.com/example/replay",
-            goal="Replay test", default_branch="main", state="running",
+            goal="Replay test", default_branch="main", state="RUNNING",
         )
         history = [
             ("agent.created", "worker", None, {"role": "implement", "status": "running"}),

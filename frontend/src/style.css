@@ -107,3 +107,16 @@ a { color: #a6e2cc; }
 details { margin-top: 10px; border-top: 1px solid #304252; }
 summary { cursor: pointer; min-height: 44px; padding-block: 11px; }
 .discussion-feed { max-height: 360px; overflow: auto; }
+
+.goal-form { display: grid; gap: 8px; }
+.goal-form textarea {
+  resize: vertical;
+  min-height: 60px;
+  padding: 8px;
+  border: 1px solid #435b70;
+  border-radius: 6px;
+  background: #101923;
+  color: inherit;
+  font: inherit;
+}
+.goal-form button { justify-self: start; }

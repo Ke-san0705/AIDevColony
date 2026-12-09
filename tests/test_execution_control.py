@@ -8,6 +8,9 @@ from datetime import UTC, datetime, timedelta
 from threading import Barrier
 
 import pytest
+from fastapi.testclient import TestClient
+
+from backend.api import create_app
 
 from backend.coordinator import Coordinator
 from backend.event_store import EventStore
@@ -175,14 +178,24 @@ def test_file_aliases_are_denied(setup, tmp_path):
 
 
 @pytest.mark.parametrize(("begin", "end"), [(O.PAUSING, O.PAUSED), (O.STOPPING, O.STOPPED)])
-def test_stop_blocks_starts_and_only_explicit_resume_reopens_admission(setup, begin, end):
+@pytest.mark.parametrize("via_api", [False, True])
+def test_stop_blocks_starts_and_only_explicit_resume_reopens_admission(setup, begin, end, via_api):
     db, store = setup
     coordinator = Coordinator(store, PROJECT)
     for task in ("first", "second"):
         coordinator.propose_task(task, dedupe_key=task)
         coordinator.transition_task(task, T.READY, idempotency_key=f"ready:{task}")
     lease = coordinator.claim_next("worker", ttl=TTL, idempotency_key="claim")
-    coordinator.transition_organization(begin, idempotency_key="begin")
+    if via_api:
+        command = "pause" if begin == O.PAUSING else "stop"
+        with TestClient(create_app(db), base_url="http://127.0.0.1",
+                        client=("127.0.0.1", 50000)) as client:
+            response = client.post(f"/api/projects/{PROJECT}/commands",
+                                   json={"command": command, "idempotency_key": "begin"})
+            assert response.status_code == 200
+            assert response.json()["payload"]["to"] == end
+    else:
+        coordinator.transition_organization(begin, idempotency_key="begin")
     with pytest.raises(ExecutionStopped):
         ExecutionControl(store, PROJECT, load_policy()).reserve("tick", CALL, provider_calls=1)
     with pytest.raises(ExecutionStopped):
@@ -190,7 +203,8 @@ def test_stop_blocks_starts_and_only_explicit_resume_reopens_admission(setup, be
             lease.task_id, T.RUNNING, agent_id=lease.agent_id,
             fencing_token=lease.fencing_token, idempotency_key="start",
         )
-    coordinator.transition_organization(end, idempotency_key="end")
+    if not via_api:
+        coordinator.transition_organization(end, idempotency_key="end")
 
     subprocess.run(
         [sys.executable, "-c", """

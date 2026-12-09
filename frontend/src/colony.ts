@@ -29,6 +29,7 @@ export type View = {
   discussions: Record<string, { task_id: string | null; entries: Entry[] }>;
   budget: { remaining: Fact<unknown> | null };
   organization_state: Fact<string> | null;
+  goal: Fact<string> | null;
   activity_state: Fact<string> | null;
   mode: Fact<Mode> | null;
   last_sync_cursor: number;
