@@ -6,7 +6,6 @@ import json
 import os
 import shutil
 import subprocess
-import sys
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
@@ -22,8 +21,8 @@ from backend.demo import BRANCH, REPOSITORY, ROOT, SOURCE_PATH, usage_payload
 from backend.event_store import EventStore
 from backend.events import Event, EventDraft, EventType, JsonValue
 from backend.execution_control import BudgetExceeded, ExecutionControl, ExecutionStopped
-from backend.fixture_checks import failed_cases
 from backend.gemini_adapter import GEMINI_MODELS, GeminiAdapter, GeminiError, GeminiSession, review_input
+from backend.isolation_runner import BLOCKED as ISOLATION_BLOCKED, verify_fixture
 from backend.policy import Operation, PolicyConfig, PolicyDenied
 from backend.provider import Patch, ProviderTimeout, Review, TestReport
 from backend.roles import record_handoff
@@ -51,7 +50,6 @@ AC03_REVIEW = (
 )
 CASES_PATH = "fixtures/demo-repo/cases.json"
 PATHS = (SOURCE_PATH, CASES_PATH)
-TEST_TIMEOUT_SECONDS = 5
 # Only these two reviewed ASTs can be evaluated by the trusted fixture tests.
 SOURCE = """\
 def double(value: int) -> int:
@@ -103,25 +101,12 @@ def read_candidate(root: Path) -> tuple[str, list[tuple[str, int, int | bool]]]:
 def verify_worktree(
     root: Path, snapshot: tuple[str, list], timeout: float, *, require_coverage: bool,
 ) -> tuple[TestReport, list[str]]:
-    script = Path(__file__).with_name("fixture_checks.py").resolve()
-    command = (sys.executable, "-I", "-S", "-B", str(script))
-    try:
-        result = subprocess.run(
-            command, cwd=root, input=json.dumps((*snapshot, require_coverage)),
-            text=True, capture_output=True, env={"PATH": os.defpath},
-            timeout=min(timeout, TEST_TIMEOUT_SECONDS), close_fds=True,
-        )
-    except subprocess.TimeoutExpired:
-        return TestReport(command, 124), ["test_timeout"]
-    except OSError:
-        return TestReport(command, 125), ["test_launch_failed"]
-    if result.returncode not in (0, 1):
-        return TestReport(command, result.returncode), ["test_runner_failed"]
-    try:
-        failures = json.loads(result.stdout)
-    except ValueError:
-        return TestReport(command, 125), ["test_runner_failed"]
-    return TestReport(command, result.returncode), failures
+    # Send the validated snapshot only. The checkout stays on the host.
+    return verify_fixture(snapshot, timeout, require_coverage=require_coverage)
+
+
+class IsolationBlocked(Exception):
+    """The fixture verifier could not run inside its required boundary."""
 
 
 def integration_allowed(
@@ -393,7 +378,10 @@ def _discover(
     baseline = (SOURCES[1], BASELINE_CASES) if ac03 or comparison else read_candidate(ROOT)
     base_sha = None
     findings = []
-    if "is_adult" in failed_cases(*baseline):
+    # read_candidate normalizes the source to one of the reviewed versions.
+    adult_threshold = 19 if baseline[0] == SOURCES[0] else 18
+    if any((age >= adult_threshold) != expected
+           for name, age, expected in baseline[1] if name == "is_adult"):
         findings.append(BOUNDARY)
     if not any(name == "double" for name, _, _ in baseline[1]):
         findings.append(COVERAGE)
@@ -463,7 +451,10 @@ def _discover(
             report, failures = verify_worktree(
                 root, snapshot, remaining(), require_coverage=finding == COVERAGE,
             )
-            if git(root, "rev-parse", "HEAD") != tested_sha or git(root, "status", "--porcelain"):
+            blocked = ISOLATION_BLOCKED in failures
+            if not blocked and (
+                git(root, "rev-parse", "HEAD") != tested_sha or git(root, "status", "--porcelain")
+            ):
                 report = TestReport(report.command, 125)
                 failures = ["test_checkout_changed"]
             event = emit(EventType.VERIFICATION_COMPLETED, {
@@ -471,7 +462,10 @@ def _discover(
                 "attempt": attempt, "stage": stage, "passed": report.exit_code == 0,
                 "exit_code": report.exit_code, "failures": failures,
                 "test_report": {"command": list(report.command), "exit_code": report.exit_code},
+                "reason": failures[1] if blocked else "rootless_docker_confirmed",
             })
+            if blocked:
+                raise IsolationBlocked
             return event, report
 
         def rework(attempt: int) -> None:
@@ -481,14 +475,19 @@ def _discover(
                     "base_sha": base_sha, "attempt": attempt,
                 }, worker)
 
+        def checkpoint(outcome: TaskState) -> None:
+            with store._atomic_write():
+                emit(EventType.TASK_STATE_CHANGED, {"to": outcome, "head_sha": base_sha}, worker)
+                emit(EventType.RUN_CHECKPOINTED, {
+                    "state": outcome, "head_sha": base_sha, "rework_limit": retries,
+                })
+                snapshot = store.checkpoint(PROJECT)
+                checkpoint_sequences.append(snapshot.sequence)
+
         try:
             recover_candidates(pool, emit, remaining)
             if base_sha is None:
                 base_sha = _initialize_evidence(evidence, baseline)
-            proposal = call(planner, "propose",
-                            f"{goal}\nObserved at {base_sha}: {finding.evidence}. "
-                            f"Produce criteria for {finding.path}. {finding.criterion}")
-            criteria = (finding.criterion, *proposal.criteria)
             emit(EventType.TASK_PROPOSED, {
                 "goal_id": PROJECT, "dedupe_key": finding.key, "evidence_refs": [base_sha, finding.path],
                 "expected_value": finding.evidence, "acceptance_criteria": [finding.criterion],
@@ -498,6 +497,10 @@ def _discover(
             emit(EventType.TASK_STATE_CHANGED, {"to": TaskState.RUNNING, "base_sha": base_sha}, worker)
             with candidate_worktree(pool, evidence, base_sha, emit, remaining) as root:
                 verify(root, 0, stage="baseline")
+            proposal = call(planner, "propose",
+                            f"{goal}\nObserved at {base_sha}: {finding.evidence}. "
+                            f"Produce criteria for {finding.path}. {finding.criterion}")
+            criteria = (finding.criterion, *proposal.criteria)
             outcome = TaskState.BLOCKED
 
             def evaluate(root, attempt, worker, implementation_criteria, feedback, can_handoff, ref):
@@ -680,15 +683,10 @@ def _discover(
                     worker = planner.reassign("implementer")
                 rework(attempt)
 
-            with store._atomic_write():
-                emit(EventType.TASK_STATE_CHANGED, {"to": outcome, "head_sha": base_sha}, worker)
-                emit(EventType.RUN_CHECKPOINTED, {
-                    "state": outcome, "head_sha": base_sha, "rework_limit": retries,
-                })
-                snapshot = store.checkpoint(PROJECT)
-                checkpoint_sequences.append(snapshot.sequence)
-            if outcome == TaskState.BLOCKED:
-                break
+            checkpoint(outcome)
+        except IsolationBlocked:
+            outcome = TaskState.BLOCKED
+            checkpoint(outcome)
         except (ValueError, OSError, RuntimeError, subprocess.SubprocessError):
             emit(EventType.TASK_STATE_CHANGED, {"to": TaskState.FAILED, "base_sha": base_sha}, worker)
             raise
@@ -696,6 +694,9 @@ def _discover(
             if comparison_reservation is not None:
                 control.release(comparison_reservation.reservation_id)
             control.release(run_id)
+
+        if outcome == TaskState.BLOCKED:
+            break
 
     if base_sha is None:
         base_sha = _initialize_evidence(evidence, baseline)
