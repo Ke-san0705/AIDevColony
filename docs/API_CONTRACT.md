@@ -32,6 +32,8 @@ python -m backend serve --db demo.db --port 8765
 - 初回はスナップショットを読み、続きの `after` に `sequence` を指定する。
   ログの先頭から読むときは 0 を指定する。カーソルはプロジェクト単位で単調増加する整数。
 - 観察 UI は `/snapshot/ui` の `last_sync_cursor` を使用する。SSE の新着・再接続時は投影を再取得し、同じカーソルまでのイベントを追記する。
+- リプレイの `/snapshot/ui?through=<cursor>` は指定カーソル以下の確定イベントだけを投影する。`through=0` は開始前、
+  省略時は最新の投影を返す。
 - JSON は `sequence > after` のコミット済みイベントを昇順で返す。
   `next_cursor` は末尾の `sequence` で、空の応答では指定した `after` と同じ。
 - SSE は同じ条件で履歴を配信し、接続中に追加されたコミット済みイベントを続けて配信する。
@@ -65,6 +67,20 @@ python -m backend serve --db demo.db --port 8765
               "minLength": 1,
               "title": "Id"
             }
+          },
+          {
+            "name": "through",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 9223372036854775807,
+              "minimum": 0,
+              "description": "Inclusive project sequence.",
+              "default": 9223372036854775807,
+              "title": "Through"
+            },
+            "description": "Inclusive project sequence."
           }
         ],
         "responses": {

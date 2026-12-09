@@ -7,23 +7,26 @@ export const roomLabels = {
 
 export type Room = keyof typeof roomLabels;
 type Mode = 'demo' | 'replay' | 'live';
-type Fact<T> = { value: T; mode: Mode; event_id: string };
+export type Fact<T> = { value: T; mode: Mode; event_id: string };
 export type Agent = {
   room: Fact<Room>;
   status: Fact<string> | null;
   role: Fact<string | null> | null;
   model: Fact<string> | null;
+  usage: Fact<Record<string, unknown>>[];
   task_ids: Fact<string>[];
 };
-type Entry = {
+export type Entry = {
+  type: string;
   event_id: string;
   mode: Mode;
   agent_id: string | null;
-  fields: { summary?: string; topic?: string; decision?: string };
+  fields: Record<string, unknown>;
 };
-type View = {
+export type View = {
+  tasks: Record<string, { state: Fact<string> | null; evidence: Fact<Record<string, unknown>>[] }>;
   agents: Record<string, Agent>;
-  discussions: Record<string, { entries: Entry[] }>;
+  discussions: Record<string, { task_id: string | null; entries: Entry[] }>;
   budget: { remaining: Fact<unknown> | null };
   organization_state: Fact<string> | null;
   activity_state: Fact<string> | null;
@@ -31,7 +34,9 @@ type View = {
   last_sync_cursor: number;
   last_sync_timestamp: string | null;
 };
-type ColonyEvent = {
+export type ColonyEvent = {
+  task_id: string | null;
+  payload: Record<string, unknown>;
   event_id: string;
   sequence: number;
   timestamp: string;
@@ -39,11 +44,11 @@ type ColonyEvent = {
   type: string;
   mode: Mode;
 };
-type Project = { project_id: string; goal: string; state: string };
+type Project = { project_id: string; repo_ref: string; goal: string; state: string };
 
 export function statusLabel(status?: string) {
   const known: Record<string, string> = {
-    idle: '待機', waiting: '待機', active: '稼働中', running: '稼働中', working: '作業中',
+    idle: '待機', waiting: '待機 (WAITING)', active: '稼働中', running: '稼働中', working: '作業中',
     paused: '一時停止', blocked: 'ブロック', stopped: '停止', failed: '失敗',
     error: 'エラー', degraded: '機能低下', ready: '準備完了',
   };
@@ -65,7 +70,7 @@ export function eventLabel(type: string) {
   return Object.hasOwn(eventLabels, type) ? eventLabels[type] : type;
 }
 
-async function get<T>(url: string, signal: AbortSignal): Promise<T> {
+export async function get<T>(url: string, signal: AbortSignal): Promise<T> {
   const response = await fetch(url, { signal, cache: 'no-store' });
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
   return response.json();
@@ -108,7 +113,7 @@ export function useColony() {
           const events = page.events.filter(event => event.sequence <= snapshot.last_sync_cursor);
           timelineCursor = snapshot.last_sync_cursor;
           setView(snapshot);
-          setTimeline(previous => previous.concat(events).slice(-40));
+          setTimeline(previous => previous.concat(events));
           setSyncedAt(new Date());
           if (stream?.readyState === EventSource.OPEN && timelineCursor >= target) {
             setConnection('connected');
@@ -173,4 +178,17 @@ export function useColony() {
   }, []);
 
   return { project, view, timeline, connection, syncedAt, empty };
+}
+
+export function time(value: string | Date) {
+  return new Date(value).toLocaleString('ja-JP', {
+    month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit',
+  });
+}
+
+export function agentIds(event: ColonyEvent): string[] {
+  const { from_agent_id, to_agent_id, participant_ids } = event.payload;
+  const participants = Array.isArray(participant_ids) ? participant_ids : [];
+  return [...new Set([event.agent_id, from_agent_id, to_agent_id, ...participants]
+    .filter((id): id is string => typeof id === 'string' && !!id))];
 }

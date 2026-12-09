@@ -181,9 +181,13 @@ def create_app(db_path: Path) -> FastAPI:
         return store.rebuild(id)
 
     @router.get("/projects/{id}/snapshot/ui", responses=_PROJECT_ERRORS)
-    def ui_snapshot(id: NonBlank) -> ProjectView:
+    def ui_snapshot(
+        id: NonBlank,
+        through: Annotated[int, Query(ge=0, le=MAX_SEQUENCE,
+                                      description="Inclusive project sequence.")] = MAX_SEQUENCE,
+    ) -> ProjectView:
         repository.require_project(id)
-        view = project_events(store.read(id))
+        view = project_events(store.read(id, through=through))
         view.project_id = id
         return view
 
