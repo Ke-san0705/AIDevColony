@@ -22,3 +22,4 @@ Gemini API の使用量（usageMetadata）を記録する台帳。
 | 2026-12-09 03:2x JST | PR #33（Issue #27）Gemini 評価 | gemini-3.5-flash-lite | 7486 | 645 | 8131 | 評価結果：98/100・mergeable with minor notes・指摘なし。PR #33 をマージ（04a5b342） |
 | 2026-12-09 03:3x JST | PR #34（Issue #28）Gemini 評価 | gemini-3.5-flash-lite（gemini-3.5-flash は 503 のためフォールバック） | 4253 | 723 | 4976 | 評価結果：98/100・mergeable。[低] 指摘1件（`is True` の冗長性）のみで動作影響なし。PR #34 をマージ（7b285cc6） |
 | 2026-12-09 03:4x JST | PR #35（Issue #29）Gemini 評価 | gemini-3.5-flash-lite（gemini-3.5-flash は 503 のためフォールバック） | 1059 | 364 | 1423 | 評価結果：100/100・mergeable・指摘なし。PR #35 をマージ（ab7f2487） |
+| 2026-12-09 09:0x JST | PR #36（Issue #30）Gemini 評価 | gemini-3.5-flash-lite | 5837 | 315 | 6152 | 評価結果：98/100・mergeable・指摘なし。PR #36 をマージ（14db996e） |
