@@ -17,6 +17,7 @@ from backend.policy import DEFAULT_POLICY_PATH, Operation, PolicyDenied, load_po
 from backend.provider import Patch, Proposal, ProviderResult, Review, Usage
 from backend.state_machine import OrganizationState
 from backend.tick import reduce_tick
+from scripts.validate_ac05 import snapshot
 
 
 @pytest.fixture
@@ -123,11 +124,19 @@ def test_goal_discovers_repairs_and_keeps_git_evidence(tmp_path, live_policy, mo
     assert boundary[2]["head_sha"] == discovery.git(evidence, "rev-parse", "main~1")
     pack = json.loads((evidence / "evidence.json").read_text())
     assert pack["summary"] == result
-    before = discovery_snapshot(db, evidence)
+    before = snapshot(db, evidence)
+    assert [event["payload"]["decision"] for event in before["integrations"]] == [
+        "rejected", "approved", "approved",
+    ]
+    assert before["provider_calls"]
+    assert all(
+        event["payload"]["usage"]["input"]["token_count"] == 1
+        for event in before["provider_calls"]
+    )
     replay = run_delivery(db, evidence, write_live_policy(tmp_path), "recorded-run")
     assert replay.returncode == 0
     assert json.loads(replay.stdout) == result
-    assert discovery_snapshot(db, evidence) == before
+    assert snapshot(db, evidence) == before
     assert {event["mode"] for event in pack["events"]} == {"live"}
     assert {event["correlation_id"] for event in pack["events"]} == {result["correlation_id"]}
     decisions = [event for event in pack["events"] if event["type"] == "integration.completed"]
