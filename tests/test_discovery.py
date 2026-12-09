@@ -17,6 +17,7 @@ from backend.policy import DEFAULT_POLICY_PATH, Operation, PolicyDenied, load_po
 from backend.provider import Patch, Proposal, ProviderResult, Review, Usage
 from backend.state_machine import OrganizationState
 from backend.tick import reduce_tick
+from scripts.validate_ac03 import extract_handoffs
 from scripts.validate_ac05 import snapshot as ac05_snapshot
 
 
@@ -597,19 +598,53 @@ def test_ac03_scenario_hands_off_failed_coverage_candidate(tmp_path, monkeypatch
     failure = next(event for event in events if event.type == "verification.completed"
                    and event.payload["attempt"] == 1)
     assert failure.payload["failures"] == ["missing_double_coverage"]
+    review = next(event for event in events if event.type == "task.review.completed"
+                  and event.payload["attempt"] == 1)
     recommendation, decision, handoff = [
         event for event in events if event.source == "role_assignment" and event.type != "discussion.started"
     ]
-    assert (recommendation.type, decision.type, handoff.type) == (
-        "message.recorded", "decision.made", "agent.role.changed",
-    )
-    assert recommendation.agent_id == "live-reviewer"
-    assert recommendation.payload["intent"] == "PROPOSE_ROLE"
     followup = next(event for event in events if event.sequence > handoff.sequence
                     and event.payload.get("operation") == "implement")
-    assert failure.sequence < recommendation.sequence < decision.sequence < handoff.sequence < followup.sequence
-    assert failure.event_id in recommendation.payload["evidence_refs"]
-    assert followup.agent_id == handoff.payload["to_agent_id"] == "live-planner"
+    correlation = result["correlation_id"]
+    chain = [failure, review, recommendation, decision, handoff, followup]
+    assert [event.type for event in chain] == [
+        "verification.completed", "task.review.completed", "message.recorded",
+        "decision.made", "agent.role.changed", "tool.completed",
+    ]
+    assert handoff.payload["to_agent_id"] == followup.agent_id == "live-planner"
+    assert extract_handoffs(list(reversed(events)), correlation) == [chain]
+
+    for event, update in [
+        (failure, {"payload": {**failure.payload, "passed": True}}),
+        (review, {"payload": {**review.payload, "head_sha": "other-candidate"}}),
+        (decision, {"payload": {**decision.payload, "evidence_refs": [review.event_id]}}),
+        (handoff, {"sequence": events[-1].sequence + 1}),
+        (followup, {"correlation_id": "other-delivery"}),
+        (followup, {"run_id": "other-run"}),
+        (followup, {"project_id": "other-project"}),
+        (followup, {"task_id": "other-task"}),
+        (followup, {"agent_id": "live-implementer"}),
+        (followup, {"mode": "demo"}),
+        (followup, {"payload": {**followup.payload, "operation": "review"}}),
+    ]:
+        modified = [event.model_copy(update=update) if item == event else item for item in events]
+        assert extract_handoffs(modified, correlation) == [], update
+
+    command = [sys.executable, "-m", "scripts.validate_ac03", str(evidence / "evidence.json")]
+    extracted = subprocess.run(command, cwd=discovery.ROOT, check=True, capture_output=True)
+    assert json.loads(extracted.stdout) == {
+        "correlation_id": correlation,
+        "chains": [[event.model_dump(mode="json") for event in chain]],
+    }
+    incomplete = tmp_path / "incomplete.json"
+    incomplete.write_text(json.dumps({
+        "summary": result,
+        "events": [event.model_dump(mode="json") for event in events
+                   if event.sequence < followup.sequence],
+    }))
+    missing = subprocess.run([*command[:-1], str(incomplete)], cwd=discovery.ROOT, capture_output=True)
+    assert missing.returncode == 1
+    assert json.loads(missing.stdout) == {"correlation_id": correlation, "chains": []}
     assert discovery.git(evidence, "rev-parse", "attempt/double-coverage/1") == failure.payload["test_sha"]
     assert discovery.git(evidence, "rev-parse", "attempt/double-coverage/2") == result["head_sha"]
 

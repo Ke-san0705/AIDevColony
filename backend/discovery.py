@@ -41,7 +41,8 @@ HYPOTHESES = (
 AC03_SCENARIO = "ac03-handoff"
 AC03_FIRST_ATTEMPT = (
     "For this first candidate, add exactly one correct double case for input -2, "
-    "preserving all is_adult cases. This is a partial submission for verification."
+    "without adding any other cases or changing the existing is_adult cases. "
+    "This is a partial submission for verification."
 )
 AC03_REVIEW = (
     "When the runner reports an exit code of 1 for the partial coverage candidate, "
