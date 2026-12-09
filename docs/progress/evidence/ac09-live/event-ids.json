@@ -1,0 +1,26 @@
+{
+  "mode": "live",
+  "project": "local-discovery",
+  "beforeDisconnect": 13,
+  "afterReconnect": 26,
+  "caughtUp": [
+    "7ee02186-2a5c-4dfa-8968-eb8bdcceaf7a",
+    "7f657ee6-9932-465d-a6d9-54925814fbb7",
+    "9c4329f4-15b3-4460-bdd1-4deb586274da",
+    "6b8caf38-1761-4d8e-8b3a-f9f1f95fb5a6",
+    "fc15dc53-6c73-43de-a3c1-af9a2d8ada7b",
+    "55e6176b-e05f-4a32-b592-f78849be6f03",
+    "d6f1ccfc-c2d6-4be2-a8ea-69e5ed2b685e",
+    "a80cec17-2e30-4d92-9c8f-b8adfa65e651",
+    "fccab03a-2250-48f7-9c85-23528c4ba3fc",
+    "dfd75749-bf02-43a6-aefc-f1c297cfd2c7",
+    "eaae4f33-e4f6-47e1-a4d7-9825a3ba684a",
+    "7349a0a3-eb45-4083-b305-149e40fee1c7",
+    "24a99c5f-472a-4950-afda-e7dd6cd7b84e"
+  ],
+  "room": "fccab03a-2250-48f7-9c85-23528c4ba3fc",
+  "status": "24a99c5f-472a-4950-afda-e7dd6cd7b84e",
+  "taskState": "7349a0a3-eb45-4083-b305-149e40fee1c7",
+  "discussions": [],
+  "evidence": "dfd75749-bf02-43a6-aefc-f1c297cfd2c7"
+}
