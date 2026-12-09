@@ -14,7 +14,7 @@
 | AC-06 | プロセス中断・再起動で未完了作業を復旧する | P1 | チェックポイント、再開結果、成果物整合 | NOT_RUN | P1-02／P1-05 の受入条件に相当テストを含む |
 | AC-07 | 停止後に新規作業が起動せず、所有プロセスが回収される。再開は許可条件を満たす | P1（一部 P5） | 停止時刻、起動拒否、残留確認、再開証拠 | NOT_RUN | P1-04 の受入条件に相当テストを含む。「所有プロセスの回収」は実行形態（Actions/常駐）確定後に追加検証 |
 | AC-08 | 呼び出し・並行数・時間等の制限を超えない。認証失敗・予算枯渇時に安全停止/待機する | P1 | 境界値・競合・異常系テスト | NOT_RUN | P1-04 の受入条件に相当テストを含む。費用は unknown 前提で回数制限を検証する |
-| AC-09 | 実イベントと UI の表示が一致し、接続断・再接続・リプレイでも整合する | P4 | E2E、録画/スクリーンショット、イベント ID | NOT_RUN | イベント契約は P1-01 で固定し、UI 側の検証は P4 |
+| AC-09 | 実イベントと UI の表示が一致し、接続断・再接続・リプレイでも整合する | P4 | E2E、録画/スクリーンショット、イベント ID | NOT_RUN | DEMO の検証は成功。記録済み live-discover の SQLite を受領後に live を判定する。[P4-06 の判定根拠](#p4-06-の判定根拠issue-42) |
 | AC-10 | 未信頼入力からの秘密取得、許可外パス変更、権限変更、無許可公開を拒否する | P1（ポリシー部分）／P3（隔離の実証） | 隔離・権限・命令注入の否定テスト | NOT_RUN | P1-04 で許可リストと自己変更禁止を検証。P3-02 で fixture 専用ローカルクローン内のパッチ適用とテスト実行、許可外書き込みの拒否、清掃失敗時の記録と次の tick での回収を自動テストで確認（`tests/test_discovery.py`）。worktree／ローカルクローン単独では OS レベルの強い隔離を提供しない。ファイル操作の境界はポリシーの許可リストで強制する。コンテナ／VM による隔離を含む AC-10 全体は未検証 [P3-06 の判定根拠](#p3-06-の判定根拠issue-30)。live の候補検証は隔離クローン経路を通過。拒否・清掃の実測と AC 全体の判定は未実施。 |
 | AC-11 | 有益な課題がなければ待機し、条件変化で再開する | P1（待機）／P5（再開トリガー） | 待機イベント、再起動トリガー、再開結果 | NOT_RUN | P1-05 で WAITING 遷移を検証。再開トリガーの実証は P5 |
 | AC-12 | UI を閉じても worker/Actions が許可範囲で処理を進め、別起動を跨いで状態を維持する | P5 | ブラウザ閉鎖、別 job ID、永続状態の証拠 | NOT_RUN | tick 間永続ストアの決定（調査書 §3.2）が前提。P1 では tick の環境非依存性のみ担保 |
@@ -147,3 +147,46 @@ python -m backend live-discover --db run.db --policy live-policy.toml --evidence
 [提案 CI ワークフロー](../ci/pytest.yml) と同じ `python -m pytest` を
 Python 3.12.14 でローカル実行し、372 件が成功した。
 この結果は ADC の品質確認として記録し、上記の live 証拠は監視側実測を参照する。
+
+## P4-06 の判定根拠（Issue #42）
+
+2026-12-09（JST）、`origin/main` の `f1e5f2b` を基点とした Issue #42 の変更を
+Codex Cloud で検証。Python の全テスト 407 件、フロントエンドのビルド、
+既存の Playwright 3 件、AC-09 の DEMO 用 Playwright 1 件が成功した。
+
+### DEMO 表示の検証
+
+`seed-demo --scenario bug` で作成した SQLite を製品の HTTP API とブラウザーで観察し、
+SSE 接続を切断した状態で `tick` を実行した。DEMO は製品のデモ経路であり、
+以下の画面・イベント ID は DEMO 表示の判定に使用した。live の判定資料は
+実 API を使った `live-discover` の保存済みログから採取する。
+
+| 照合項目 | 記録と画面 |
+| --- | --- |
+| DEMO 識別・切断 | ヘッダーとマップに DEMO を表示。カーソル 7 で「接続切断」「状態未確認」を表示し、最終同期時刻を保持。[切断時の画面](evidence/ac09-demo/disconnected.png) |
+| 欠落補完・部屋・状態・証拠 | 復帰後に `after=7` から 32 件を補完し、カーソル 39 までの 39 件を ID と順序で全件照合。レビューイベント `1046a8ce-ad50-4f8b-93ce-ff04a1647449` が検証室の根拠、チェックポイント `b50ca330-0421-4ef6-b08b-ff313c0ba0e3` が WAITING の根拠。タスクの SUCCEEDED と検証成功を `024ed275-e547-4e5d-8c35-ce13ca12dc10` と `b085b38b-d7c0-4a4a-81cc-fb9c685c75e1` で照合。[再接続後の画面](evidence/ac09-demo/reconnected.png) |
+| 会話・リプレイ | ページ再読み込み後、発言 `4f149d96-48b5-4221-97a3-334bd9814150` の位置で会議室・記録された意図・根拠 ID を照合。最終カーソルで再接続後と同じ Canvas ピクセル、部屋、状態、会話、証拠、時系列を確認。UI からの書き込みは 0 件。[会話時点](evidence/ac09-demo/replay-meeting.png)・[最終カーソル](evidence/ac09-demo/replay.png) |
+
+[照合したイベント ID 一覧](evidence/ac09-demo/event-ids.json)
+
+### live の検証と AC-09 判定
+
+**NOT_RUN**。P3-06 の live 実測で保管された SQLite がこの実行環境には未共有。
+実測の完了記録は [P3-06 の判定根拠](#p3-06-の判定根拠issue-30) を参照。
+既存の合成履歴を使う Playwright テストは回帰確認として実行した。
+
+バックエンドの依存関係と Playwright 用 Chromium をセットアップし、
+`frontend/` で次を実行する。必要に応じて `ADC_PYTHON` と `ADC_CHROMIUM` に
+実行ファイルのパスを指定する。
+
+```sh
+npm ci
+npm run test:ac09
+ADC_LIVE_DB=/absolute/path/to/run.db npm run test:ac09
+```
+
+live には成功した `live-discover` の SQLite バックアップを指定する。テストは
+イベント ID、sequence、payload を保存済みログから一時 DB に複製し、切断中に
+後半を追加する。入力 DB は読み取り専用で開く。Gemini API キーは不要。
+テスト出力の `test-results/` にある画面と `event-ids.json` を照合し、
+live の入力ログの来歴と判定根拠をここに追記する。
