@@ -612,3 +612,119 @@ def test_ac03_scenario_hands_off_failed_coverage_candidate(tmp_path, monkeypatch
     assert followup.agent_id == handoff.payload["to_agent_id"] == "live-planner"
     assert discovery.git(evidence, "rev-parse", "attempt/double-coverage/1") == failure.payload["test_sha"]
     assert discovery.git(evidence, "rev-parse", "attempt/double-coverage/2") == result["head_sha"]
+
+
+@pytest.mark.parametrize("rejection", ["ranking", "tests", "review", "all", "rollback"])
+def test_comparison_trials_share_base_and_only_winner_integrates(
+    tmp_path, live_policy, monkeypatch, rejection,
+):
+    from threading import Barrier
+
+    both_testing = Barrier(2, timeout=10)
+    test_worktrees = []
+    original_verify = discovery.verify_worktree
+
+    class ComparisonGemini(ScriptedGemini):
+        def implement(self, agent, task, base, feedback, *, criteria, timeout_seconds):
+            assert feedback is None
+            if "Use a negative and a positive integer for the double cases." in criteria:
+                cases = ',\n  ["double", -2, -4],\n  ["double", 3, 6]'
+                if rejection == "tests":
+                    cases = ',\n  ["double", -2, -4]'
+            else:
+                assert "Use zero and a nonzero integer for the double cases." in criteria
+                cases = ',\n  ["double", 0, 0],\n  ["double", 3, 6],\n  ["double", 4, 8]'
+            return self.result(patch_for(discovery.CASES_PATH, base, base.replace("\n]", cases + "\n]")))
+
+        def review(self, agent, task, candidate, *, criteria, timeout_seconds, allow_handoff=False):
+            assert self.role == "reviewer"
+            assert not allow_handoff
+            assert all(instruction not in criteria for _, instruction in discovery.HYPOTHESES)
+            reject = rejection == "all" or (rejection == "review" and '"double", -2' in candidate.diff)
+            return self.result(Review("changes_requested" if reject else "approved", "Reviewed."))
+
+    evidence = tmp_path / "comparison"
+    store = EventStore(tmp_path / "run.db", reduce_tick)
+
+    def observe_test(root, snapshot, timeout, *, require_coverage):
+        branch = discovery.git(root, "branch", "--show-current")
+        assert require_coverage
+        if branch.startswith("experiment/"):
+            assert (root / ".git").is_dir()
+            test_worktrees.append((root, branch, discovery.git(root, "rev-parse", "HEAD^")))
+            both_testing.wait()
+        if rejection == "rollback" and root == evidence:
+            report, _ = original_verify(root, snapshot, timeout, require_coverage=require_coverage)
+            return discovery.TestReport(report.command, 1), ["post_integration_failure"]
+        return original_verify(root, snapshot, timeout, require_coverage=require_coverage)
+
+    monkeypatch.setattr(discovery, "GeminiAdapter", ComparisonGemini)
+    monkeypatch.setattr(discovery, "verify_worktree", observe_test)
+    result = discovery.run_discovery(store, live_policy, evidence, scenario=discovery.COMPARISON_SCENARIO)
+    events = store.read(discovery.PROJECT)
+    trials = [event for event in events if event.type == "experiment.completed"]
+    decision, = [event for event in events if event.type == "decision.made"]
+    assert len(trials) == 2
+    assert len({root for root, _, _ in test_worktrees}) == 2
+    assert all(not root.exists() for root, _, _ in test_worktrees)
+    assert {base for _, _, base in test_worktrees} == {decision.payload["base_sha"]}
+    assert {branch for _, branch, _ in test_worktrees} == {trial.payload["branch"] for trial in trials}
+    assert {event.payload["experiment_group_id"] for event in [*trials, decision]} == {
+        decision.payload["experiment_group_id"],
+    }
+    assert all(trial.schema_version == 1 and trial.payload["metrics"]["elapsed_seconds"] > 0
+               for trial in trials)
+    events_by_id = {event.event_id: event for event in events}
+    test_commands = set()
+    for trial in trials:
+        verify, review = [events_by_id[ref] for ref in trial.payload["evidence_refs"]]
+        assert verify.payload["test_sha"] == review.payload["head_sha"] == trial.payload["head_sha"]
+        assert verify.payload["base_sha"] == review.payload["base_sha"] == decision.payload["base_sha"]
+        test_commands.add(tuple(verify.payload["test_report"]["command"]))
+    assert len(test_commands) == 1
+    integration = [event for event in events if event.type == "integration.completed"]
+    if rejection == "all":
+        assert not integration
+        assert decision.payload["decision"] == "no_eligible_candidate"
+        assert result["completed"] == []
+        assert discovery.git(evidence, "rev-parse", "main") == decision.payload["base_sha"]
+        return
+
+    rejected, selected = decision.payload["candidates"]
+    assert rejected["decision"] == "rejected"
+    assert rejected["reason"] == {
+        "ranking": "ranked_lower_on_distinct_double_inputs",
+        "rollback": "ranked_lower_on_distinct_double_inputs",
+        "tests": "trusted_tests_failed",
+        "review": "independent_review_gate_failed",
+    }[rejection]
+    assert selected["decision"] == "selected"
+    assert selected["reason"] == "passed_both_gates_and_ranked_first"
+    assert selected["branch"].endswith("/zero-and-nonzero")
+    integrated, = integration
+    assert integrated.sequence > decision.sequence
+    if rejection == "rollback":
+        assert integrated.payload["decision"] == "rejected"
+        assert integrated.payload["rollback_sha"] == discovery.git(evidence, "rev-parse", "main")
+        assert result["completed"] == []
+        return
+    assert integrated.payload["decision"] == "approved"
+    assert events_by_id[integrated.payload["post_integration_verification_id"]].payload["passed"]
+    assert discovery.git(evidence, "rev-parse", "main") == discovery.git(evidence, "rev-parse", selected["branch"])
+    assert discovery.git(evidence, "rev-list", "main.." + rejected["branch"]) == trials[0].payload["head_sha"]
+
+
+def test_comparison_reserves_both_slots_before_provider_calls(tmp_path, live_policy, monkeypatch):
+    class UnexpectedGemini:
+        def __init__(self, session):
+            pytest.fail("comparison must reserve both slots before calling the provider")
+
+    monkeypatch.setattr(discovery, "GeminiAdapter", UnexpectedGemini)
+    store = EventStore(tmp_path / "run.db", reduce_tick)
+    policy = live_policy.model_copy(update={"max_concurrent_runs": 1})
+    evidence = tmp_path / "comparison"
+    result = discovery.run_discovery(store, policy, evidence, scenario=discovery.COMPARISON_SCENARIO)
+    assert result["status"] == "waiting"
+    assert result["reason"] == "concurrent runs limit reached"
+    assert store.read(discovery.PROJECT) == []
+    assert not evidence.exists()

@@ -9,7 +9,7 @@ from dataclasses import asdict
 from pathlib import Path
 
 from backend.demo import seed_demo
-from backend.discovery import AC03_SCENARIO, run_discovery
+from backend.discovery import AC03_SCENARIO, COMPARISON_SCENARIO, run_discovery
 from backend.event_store import EventStore
 from backend.live import LIVE_MODE, run_live_sessions
 from backend.mock_adapter import DEMO_MODE, DEMO_TASKS
@@ -37,7 +37,7 @@ def main() -> int:
     discover = commands.add_parser("live-discover", help="discover and repair the local demo fixture")
     discover.add_argument("--db", type=Path, required=True)
     discover.add_argument("--policy", type=Path, required=True)
-    discover.add_argument("--scenario", choices=("default", AC03_SCENARIO), default="default")
+    discover.add_argument("--scenario", choices=("default", AC03_SCENARIO, COMPARISON_SCENARIO), default="default")
     discover.add_argument("--delivery-id", help="stable run identifier to reuse on redelivery")
     discover.add_argument("--evidence", type=Path, required=True, help="new directory for the fixture Git history")
     serve = commands.add_parser("serve", help="serve the local read-only API")

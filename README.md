@@ -101,6 +101,22 @@ python -m backend live-discover --db discovery.db --policy /path/to/live-policy.
 制限による `waiting` または `stopped` は終了コード 1 を返す。実行をやり直す場合は
 既存の証拠と予約状態を確認してから、新しい ID と証拠ディレクトリを指定する。
 
+### 比較実験（P6-04）
+
+比較実験は同じコマンドに `--scenario comparison` を追加して実行する。
+新しい証拠ディレクトリを使い、ポリシーで 4 エージェント、同時実行 2 件、
+tick 内のタスク 2 件、tick と日次の provider 呼び出し各 15 回分を確保する。
+`double` のテストケースについて、正負の整数を使う仮説と、ゼロと非ゼロを使う仮説を、
+同じ基準コミットから作成した個別クローンで並行評価する。
+
+`experiment.completed` と `decision.made` は `experiment_group_id` で追跡できる。
+信頼側テストと独立レビューに合格した候補の中から、異なる入力のカバレッジ、
+変更行数で見た変更リスク、試行時間、試行順の順に比較する。採用候補は既存の
+統合後テストを通過すると証拠リポジトリの `main` に残る。評価したコミットは
+`experiment/<group>/<hypothesis>` から確認できる。
+
+### P2-06 の証拠採取
+
 P2-06 の証拠採取では、新規 DB と新規証拠ディレクトリを使う。各課題の
 tick は、検証・レビューを参照する `integration.completed` と、最終状態を
 含む SQLite チェックポイントを記録する。レビュー担当が修正と企画担当への
