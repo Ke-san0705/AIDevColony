@@ -8,13 +8,14 @@ import shutil
 import subprocess
 import sys
 from collections.abc import Callable
-from contextlib import contextmanager
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from hashlib import sha256
 from pathlib import Path
 from tempfile import mkdtemp
-from time import sleep
+from time import monotonic, sleep
 from uuid import uuid4
 
 from backend.demo import BRANCH, REPOSITORY, ROOT, SOURCE_PATH, usage_payload
@@ -32,6 +33,11 @@ PROJECT = "local-discovery"
 # This ref exists in the freshly initialized local evidence repository.
 INTEGRATION_REF = "refs/heads/main"
 GOAL = "Improve correctness and test coverage of the local eligibility module."
+COMPARISON_SCENARIO = "comparison"
+HYPOTHESES = (
+    ("signed-inputs", "Use a negative and a positive integer for the double cases."),
+    ("zero-and-nonzero", "Use zero and a nonzero integer for the double cases."),
+)
 AC03_SCENARIO = "ac03-handoff"
 AC03_FIRST_ATTEMPT = (
     "For this first candidate, add exactly one correct double case for input -2, "
@@ -201,16 +207,21 @@ def recover_candidates(pool: Path, emit, remaining: Callable[[], float]) -> None
 def candidate_worktree(
     pool: Path, evidence: Path, base_sha: str, emit, remaining: Callable[[], float],
 ):
-    with candidate_directory(pool, remaining):
-        root = Path(mkdtemp(prefix="candidate-", dir=pool))
-        try:
-            # evidence is the Git repository initialized by run_discovery with
-            # only canonical fixture data. Copy Git objects without hard links.
-            git(root, "clone", "--local", "--no-hardlinks", "--no-checkout", "--", str(evidence), ".")
-            git(root, "switch", "--detach", base_sha)
-            yield root
-        finally:
-            remove_candidate(root, emit, recovery=False)
+    with candidate_directory(pool, remaining), isolated_checkout(pool, evidence, base_sha, emit) as root:
+        yield root
+
+
+@contextmanager
+def isolated_checkout(pool: Path, evidence: Path, base_sha: str, emit):
+    root = Path(mkdtemp(prefix="candidate-", dir=pool))
+    try:
+        # evidence is the Git repository initialized by run_discovery with
+        # only canonical fixture data. Copy Git objects without hard links.
+        git(root, "clone", "--local", "--no-hardlinks", "--no-checkout", "--", str(evidence), ".")
+        git(root, "switch", "--detach", base_sha)
+        yield root
+    finally:
+        remove_candidate(root, emit, recovery=False)
 
 
 def apply_candidate(root: Path, patch: Patch, finding: Finding, policy: PolicyConfig) -> tuple[str, list]:
@@ -242,11 +253,12 @@ def run_discovery(
         delivery_id = str(uuid4())
     if not delivery_id.strip():
         raise ValueError("delivery ID must be nonblank")
-    if policy.mode != "live" or policy.max_agents < 3:
-        raise PolicyDenied("discovery requires live mode and three allowed agents")
-    if scenario not in ("default", AC03_SCENARIO):
+    if policy.mode != "live" or policy.max_agents < (4 if scenario == COMPARISON_SCENARIO else 3):
+        raise PolicyDenied("discovery requires live mode and sufficient agents")
+    if scenario not in ("default", AC03_SCENARIO, COMPARISON_SCENARIO):
         raise ValueError("unknown discovery scenario")
     ac03 = scenario == AC03_SCENARIO
+    comparison = scenario == COMPARISON_SCENARIO
     if ac03 and (policy.max_rework_attempts < 1 or
                  min(policy.max_provider_calls_per_tick, policy.max_daily_provider_calls)
                  < 5 * len(GEMINI_MODELS)):
@@ -279,15 +291,15 @@ def run_discovery(
                 return {"mode": "live", "correlation_id": delivery_id, "status": "waiting",
                         "reason": "delivery_incomplete"}
             return json.loads(delivery["result"])
-        if ac03 and (evidence.exists() or evidence.is_symlink()):
-            raise ValueError("AC-03 requires a new evidence directory")
+        if (ac03 or comparison) and (evidence.exists() or evidence.is_symlink()):
+            raise ValueError("scenario requires a new evidence directory")
         db.execute(
             "INSERT INTO discovery_deliveries (project_id, delivery_id, evidence_path) VALUES (?, ?, ?)",
             (*key, str(evidence)),
         )
 
     try:
-        result = _discover(store, policy, evidence, operation, goal, delivery_id, ac03=ac03)
+        result = _discover(store, policy, evidence, operation, goal, delivery_id, ac03=ac03, comparison=comparison)
     except (BudgetExceeded, ExecutionStopped) as error:
         result = {"mode": "live", "correlation_id": delivery_id, "status": "waiting",
                   "reason": str(error)}
@@ -299,7 +311,7 @@ def run_discovery(
             raise
         result = {"mode": "live", "correlation_id": delivery_id, "status": "stopped",
                   "reason": str(error)}
-    if ac03:
+    if ac03 or comparison:
         result["scenario"] = scenario
     if "status" not in result or (ac03 and (evidence / ".git").is_dir()):
         _write_evidence(store, evidence, result)
@@ -324,12 +336,60 @@ def _initialize_evidence(
     return base_sha
 
 
+@dataclass(frozen=True)
+class Trial:
+    attempt: int
+    branch: str
+    verification: Event | None
+    review_event: Event | None
+    review: Review | None
+    metrics: dict[str, JsonValue]
+    reason: str
+
+    @property
+    def evidence_refs(self) -> list[str]:
+        return [event.event_id for event in (self.verification, self.review_event) if event is not None]
+
+
+def record_comparison(emit, base_sha: str, trials: list[Trial], selected: Trial | None) -> None:
+    """Record measurements and explain each candidate's disposition."""
+    results = []
+    for trial in trials:
+        payload = {
+            "attempt": trial.attempt, "branch": trial.branch, "base_sha": base_sha,
+            "head_sha": trial.verification.payload.get("head_sha") if trial.verification else None,
+            "metrics": trial.metrics, "evidence_refs": trial.evidence_refs,
+        }
+        completed = emit(EventType.EXPERIMENT_COMPLETED, {**payload, "status": trial.reason})
+        reason = trial.reason
+        if trial is selected:
+            reason = "passed_both_gates_and_ranked_first"
+        elif reason == "eligible" and selected is not None:
+            for metric in ("distinct_double_inputs", "changed_lines", "elapsed_seconds"):
+                if trial.metrics[metric] != selected.metrics[metric]:
+                    reason = f"ranked_lower_on_{metric}"
+                    break
+            else:
+                reason = "ranked_lower_on_attempt_order"
+        results.append({
+            "branch": trial.branch, "decision": "selected" if trial is selected else "rejected",
+            "reason": reason, "evidence_refs": [completed.event_id, *trial.evidence_refs],
+        })
+    emit(EventType.DECISION_MADE, {
+        "phase": "parallel_experiment", "decision": "selected" if selected else "no_eligible_candidate",
+        "base_sha": base_sha, "selected_branch": selected.branch if selected else None,
+        "ranking": ["more_distinct_double_inputs", "fewer_changed_lines", "lower_elapsed_seconds",
+                    "earlier_attempt"],
+        "candidates": results,
+    })
+
+
 def _discover(
     store: EventStore, policy: PolicyConfig, evidence: Path, operation: Operation,
-    goal: str, correlation_id: str, *, ac03: bool,
+    goal: str, correlation_id: str, *, ac03: bool, comparison: bool,
 ) -> dict[str, JsonValue]:
     # Isolate coverage from the unrelated adult-boundary failure in the demo.
-    baseline = (SOURCES[1], BASELINE_CASES) if ac03 else read_candidate(ROOT)
+    baseline = (SOURCES[1], BASELINE_CASES) if ac03 or comparison else read_candidate(ROOT)
     base_sha = None
     findings = []
     if "is_adult" in failed_cases(*baseline):
@@ -349,13 +409,17 @@ def _discover(
 
     if ac03:
         retries = 1
+    if comparison:
+        retries = 0
 
     for finding in findings:
         # Each finding has its own finite tick and reservation, sharing the daily budget.
-        reservation = control.reserve(
-            f"discovery:{correlation_id}:{finding.key}", operation,
-            provider_calls=(3 + retries * 2) * model_count,
-        )
+        tick_id = f"discovery:{correlation_id}:{finding.key}"
+        comparison_reservation = None
+        with store._atomic_write():
+            reservation = control.reserve(tick_id, operation, provider_calls=(3 + retries * 2) * model_count)
+            if comparison:
+                comparison_reservation = control.reserve(tick_id, operation, provider_calls=2 * model_count)
         run_id = reservation.reservation_id
         worker = implementer
 
@@ -365,7 +429,11 @@ def _discover(
                 raise ProviderTimeout("discovery tick deadline reached")
             return seconds
 
+        group_id = str(uuid4()) if comparison else None
+
         def emit(kind, payload, session=None) -> Event:
+            if group_id is not None:
+                payload = {"experiment_group_id": group_id, **payload}
             return store.append(EventDraft(
                 schema_version=1, event_id=str(uuid4()), timestamp=datetime.now(UTC),
                 type=kind, project_id=PROJECT, agent_id=session.agent_id if session else None,
@@ -431,48 +499,33 @@ def _discover(
                 verify(root, 0, stage="baseline")
             outcome = TaskState.BLOCKED
 
-            # Raw provider patches stay in disposable worktrees. Only canonical fixture
-            # data goes into Git and the independent review handoff.
-            feedback = None
-            for attempt in range(1, retries + 2):
-                if attempt > 1:
-                    emit(EventType.TASK_STATE_CHANGED, {
-                        "to": TaskState.RUNNING, "base_sha": base_sha, "attempt": attempt,
-                    }, worker)
-                base_file = (evidence / finding.path).read_text()
-                implementation_criteria = (AC03_FIRST_ATTEMPT,) if ac03 and attempt == 1 else criteria
+            def evaluate(root, attempt, worker, implementation_criteria, feedback, can_handoff, ref):
+                started = monotonic()
                 patch = call(worker, "implement", finding.key, base_file, feedback, criteria=(
                     *implementation_criteria, f"The base is the full contents of {finding.path}. "
                     f"Use that repository-relative path as the only changed file.",
                 ))
-                with candidate_worktree(pool, evidence, base_sha, emit, remaining) as root:
-                    try:
-                        candidate = apply_candidate(root, patch, finding, policy)
-                    except (ValueError, KeyError, SyntaxError):
-                        feedback = Review("changes_requested", "Patch did not produce a valid fixture. "
-                                          "Use a unified diff against the supplied file and preserve its schema.")
-                        emit(EventType.VERIFICATION_COMPLETED, {
-                            "base_sha": base_sha, "attempt": attempt, "passed": False,
-                            "reason": "invalid_patch",
-                        })
-                        rework(attempt)
-                        continue
+                try:
+                    candidate = apply_candidate(root, patch, finding, policy)
+                except (ValueError, KeyError, SyntaxError):
+                    verification = emit(EventType.VERIFICATION_COMPLETED, {
+                        "base_sha": base_sha, "attempt": attempt, "passed": False,
+                        "reason": "invalid_patch",
+                    })
+                    return Trial(attempt, ref, verification, None, None, {}, "invalid_patch")
 
-                    remaining()
-                    write_fixture(root, *candidate)
-                    git(root, "add", "--", *PATHS)
-                    git(root, "commit", "--allow-empty", "-m", f"{finding.key} attempt {attempt}")
-                    head_sha = git(root, "rev-parse", "HEAD")
-                    # Keep rejected attempts reachable without advancing the accepted branch.
-                    git(evidence, "fetch", "--no-tags", "--", str(root),
-                        f"{head_sha}:refs/heads/attempt/{finding.key}/{attempt}")
-                    verification, report = verify(root, attempt)
-                passed = report.exit_code == 0
-                diff = git(evidence, "diff", "--no-ext-diff", base_sha, head_sha, "--", finding.path)
+                remaining()
+                write_fixture(root, *candidate)
+                git(root, "add", "--", *PATHS)
+                git(root, "commit", "--allow-empty", "-m", f"{finding.key} attempt {attempt}")
+                head_sha = git(root, "rev-parse", "HEAD")
+                git(evidence, "fetch", "--no-tags", "--no-write-fetch-head", "--", str(root),
+                    f"{head_sha}:refs/heads/{ref}")
+                test_started = monotonic()
+                verification, report = verify(root, attempt)
+                test_seconds = monotonic() - test_started
+                diff = git(root, "diff", "--no-ext-diff", base_sha, head_sha, "--", finding.path)
                 reviewed_patch = Patch(diff, (finding.path,), (report,))
-                can_handoff = (
-                    attempt <= retries and worker == implementer and policy.max_discussion_rounds > 0
-                )
                 review_criteria = (*criteria, AC03_REVIEW) if ac03 and can_handoff else criteria
                 review_fields = review_input(reviewed_patch, review_criteria)
                 review_evidence = {
@@ -481,19 +534,101 @@ def _discover(
                         review_fields, ensure_ascii=False, sort_keys=True,
                     ).encode("utf-8")).hexdigest(),
                 }
-                review = call(
-                    reviewer, "review", finding.key, reviewed_patch, criteria=review_criteria,
-                    allow_handoff=can_handoff, audit=review_evidence,
-                )
+                try:
+                    review = call(
+                        reviewer, "review", finding.key, reviewed_patch, criteria=review_criteria,
+                        allow_handoff=can_handoff, audit=review_evidence,
+                    )
+                except (GeminiError, ProviderTimeout) as error:
+                    if not comparison:
+                        raise
+                    return Trial(attempt, ref, verification, None, None, {}, type(error).__name__)
                 review_event = emit(EventType.TASK_REVIEW_COMPLETED, {
                     "verdict": review.verdict, "base_sha": base_sha, "head_sha": head_sha,
                     "attempt": attempt, "session_ref": reviewer.session_ref, **review_evidence,
                 }, reviewer)
-                accepted = integration_allowed(
+                eligible = integration_allowed(
                     verification, review_event, run_id=run_id, task_id=finding.key,
                     base_sha=base_sha, head_sha=head_sha, attempt=attempt,
                     implementer_session=worker.session_ref, reviewer_session=reviewer.session_ref,
                 )
+                metrics = {
+                    "elapsed_seconds": monotonic() - started,
+                    "test_seconds": test_seconds,
+                    "test_exit_code": report.exit_code,
+                    "review_verdict": review.verdict,
+                    "distinct_double_inputs": len({arg for name, arg, _ in candidate[1] if name == "double"}),
+                    "changed_lines": sum(line.startswith(("+", "-")) for line in diff.splitlines()
+                                         if not line.startswith(("+++", "---"))),
+                }
+                reason = ("eligible" if eligible else
+                          "trusted_tests_failed" if report.exit_code else "independent_review_gate_failed")
+                return Trial(attempt, ref, verification, review_event, review, metrics, reason)
+
+            base_file = (evidence / finding.path).read_text()
+
+            def compare_candidate(root, index, hypothesis, instruction, session):
+                ref = f"experiment/{group_id}/{hypothesis}"
+                git(root, "switch", "-c", ref)
+                try:
+                    return evaluate(root, index, session, (*criteria, instruction), None, False, ref)
+                except (GeminiError, ProviderTimeout) as error:
+                    return Trial(index, ref, None, None, None, {}, type(error).__name__)
+
+            selected = None
+            if comparison:
+                other_worker = GeminiSession.open("implementer")
+                # Keep reconciliation out of the pool until all workers have finished.
+                with candidate_directory(pool, remaining), ExitStack() as checkouts:
+                    roots = [checkouts.enter_context(isolated_checkout(pool, evidence, base_sha, emit))
+                             for _ in HYPOTHESES]
+                    executor = checkouts.enter_context(ThreadPoolExecutor(max_workers=len(roots)))
+                    futures = [
+                        executor.submit(compare_candidate, root, index, *hypothesis, session)
+                        for index, (root, hypothesis, session) in enumerate(
+                            zip(roots, HYPOTHESES, (implementer, other_worker), strict=True), start=1,
+                        )
+                    ]
+                    trials = [future.result() for future in futures]
+                selected = min(
+                    (trial for trial in trials if trial.reason == "eligible"),
+                    key=lambda trial: (
+                        -trial.metrics["distinct_double_inputs"], trial.metrics["changed_lines"],
+                        trial.metrics["elapsed_seconds"], trial.attempt,
+                    ),
+                    default=None,
+                )
+                record_comparison(emit, base_sha, trials, selected)
+
+            feedback = None
+            for attempt in range(1, retries + 2):
+                can_handoff = False
+                if comparison:
+                    if selected is None:
+                        break
+                    trial = selected
+                    attempt = trial.attempt
+                else:
+                    if attempt > 1:
+                        emit(EventType.TASK_STATE_CHANGED, {
+                            "to": TaskState.RUNNING, "base_sha": base_sha, "attempt": attempt,
+                        }, worker)
+                    implementation_criteria = (AC03_FIRST_ATTEMPT,) if ac03 and attempt == 1 else criteria
+                    can_handoff = (
+                        attempt <= retries and worker == implementer and policy.max_discussion_rounds > 0
+                    )
+                    with candidate_worktree(pool, evidence, base_sha, emit, remaining) as root:
+                        trial = evaluate(root, attempt, worker, implementation_criteria, feedback, can_handoff,
+                                         f"attempt/{finding.key}/{attempt}")
+                verification, review_event, review = trial.verification, trial.review_event, trial.review
+                if review_event is None:
+                    feedback = Review("changes_requested", "Patch did not produce a valid fixture. "
+                                      "Use a unified diff against the supplied file and preserve its schema.")
+                    rework(attempt)
+                    continue
+                head_sha = review_event.payload["head_sha"]
+                passed = verification.payload["passed"]
+                accepted = trial.reason == "eligible"
                 decision = {
                     "decision": "rejected",
                     "base_sha": base_sha, "head_sha": head_sha, "attempt": attempt,
@@ -557,6 +692,8 @@ def _discover(
             emit(EventType.TASK_STATE_CHANGED, {"to": TaskState.FAILED, "base_sha": base_sha}, worker)
             raise
         finally:
+            if comparison_reservation is not None:
+                control.release(comparison_reservation.reservation_id)
             control.release(run_id)
 
     if base_sha is None:
