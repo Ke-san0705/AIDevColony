@@ -192,4 +192,4 @@ AC-01・AC-02・AC-04・AC-06・AC-08・AC-09 は live／ローカル実測で P
 | P7-02 AC-05 再配信シナリオの実装 | #73 | 完了（PR #78 をマージ b1b4281、Issue #73 クローズ。監視側 live 実行で AC-05 の再配信前後の照合項目がすべて一致し、VALIDATION.md で AC-05 を PASS に更新。証拠は監視側に保管） |
 | P7-03 AC-10 検証器のコンテナ隔離ランナー | #74 | 完了（PR #79 をマージ a888a5c、Issue #74 クローズ。監視側で pytest を再実行し 479 件成功。AC-10 全体は NOT_RUN のまま維持し、判定根拠を VALIDATION.md に記録） |
 | P7-04 実 Actions 証拠の取得 | #75 | 完了（設置待ち。2026-12-09 21:25 JST に API で確認したところ tick ワークフロー未設置（404）のため Codex タスクは開始せず、設置待ちを VALIDATION.md に記録し AC-07・AC-11・AC-12 は NOT_RUN のまま Issue #75 をコメント付きでクローズ） |
-| P7-05 P7 出口の証明 | #76 | 未着手 |
+| P7-05 P7 出口の証明 | #76 | 実装中（Codex タスクを 2026-12-09 21:28 JST に開始、Working。タスク URL：https://chatgpt.com/local/client-new-thread:fca0bd7d-e017-4bf9-bc4f-881b42d4ed5f） |
