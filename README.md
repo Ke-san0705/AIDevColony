@@ -103,3 +103,18 @@ tick は、検証・レビューを参照する `integration.completed` と、�
 `evidence.json` に同一相関 ID のイベントとチェックポイント番号を出力する。
 実行エラー時は SQLite に記録された途中経過を確認できる。判定方法は
 [VALIDATION.md](docs/progress/VALIDATION.md#p2-06-の判定根拠) を参照。
+
+## 箱庭 UI
+
+Python の依存関係をセットアップした後、Node.js 22.12 以降でフロントエンドをビルドする。
+
+```sh
+npm --prefix frontend ci
+npm --prefix frontend run build
+python -m backend seed-demo --db ./demo.db --scenario bug
+python -m backend serve --db ./demo.db --port 8765
+```
+
+ブラウザーで `http://127.0.0.1:8765/` を開く。FastAPI がビルド済みの画面と API を同じオリジンで配信する。
+開発時は API サーバーを起動したまま `npm --prefix frontend run dev` を実行する。
+Vite のプロキシ先を変更するには `ADC_API_ORIGIN` を指定する。

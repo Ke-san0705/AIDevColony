@@ -11,11 +11,13 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, FastAPI, Header, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, JsonValue
 
 from backend.event_store import MAX_SEQUENCE, Snapshot
 from backend.events import Event, NonBlank
+from backend.projection import ProjectView, project_events
 from backend.read_repository import AmbiguousEntity, Entity, ReadRepository
 
 type JsonObject = dict[str, JsonValue]
@@ -178,6 +180,13 @@ def create_app(db_path: Path) -> FastAPI:
     def snapshot(id: NonBlank) -> Snapshot:
         return store.rebuild(id)
 
+    @router.get("/projects/{id}/snapshot/ui", responses=_PROJECT_ERRORS)
+    def ui_snapshot(id: NonBlank) -> ProjectView:
+        repository.require_project(id)
+        view = project_events(store.read(id))
+        view.project_id = id
+        return view
+
     def event_page(project_id: str, after: int) -> EventPage:
         repository.require_project(project_id)
         events = store.read(project_id, after=after)
@@ -249,4 +258,11 @@ def create_app(db_path: Path) -> FastAPI:
         return repository.budget(id, datetime.now(UTC).date().isoformat())
 
     app.include_router(router)
+    dist = Path(__file__).resolve().parents[1] / "frontend" / "dist"
+    if (dist / "index.html").is_file():
+        @app.get("/", include_in_schema=False)
+        def frontend() -> FileResponse:
+            return FileResponse(dist / "index.html")
+
+        app.mount("/assets", StaticFiles(directory=dist / "assets"), name="frontend-assets")
     return app

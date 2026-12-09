@@ -15,6 +15,7 @@ from backend.demo import AGENTS, PROJECT, seed_demo
 from backend.event_store import MAX_SEQUENCE, EventStore
 from backend.events import EventDraft, EventType
 from backend.policy import DEFAULT_POLICY_PATH, load_policy
+from backend.projection import project_events
 from backend.tick import reduce_tick
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -65,6 +66,26 @@ def test_read_endpoints(seeded):
         )
         assert budget["active_runs"] == 0
         assert budget["limits"] is None
+
+
+def test_ui_snapshot_tracks_projection_after_new_event(seeded):
+    store, _ = seeded
+    agent_id = AGENTS[0][0]
+    path = f"/api/projects/{PROJECT}/snapshot/ui"
+    with TestClient(create_app(store.path)) as client:
+        before = client.get(path).json()
+        assert before == project_events(store.read(PROJECT)).model_dump(mode="json")
+        event = store.append(EventDraft(
+            schema_version=1, event_id="ui-waiting", timestamp=datetime.now(UTC),
+            type=EventType.AGENT_STATUS_CHANGED, project_id=PROJECT, source="test",
+            mode="demo", payload={"to": "WAITING"}, agent_id=agent_id,
+        ))
+        after = client.get(path).json()
+        assert after == project_events(store.read(PROJECT)).model_dump(mode="json")
+        assert after["last_sync_cursor"] == event.sequence
+        assert after["agents"][agent_id]["room"]["value"] == "lounge"
+        assert after["agents"][agent_id]["status"]["value"] == "WAITING"
+        assert client.get("/api/projects/missing/snapshot/ui").status_code == 404
 
 
 def test_live_mode_events_without_entity_rows(seeded):
