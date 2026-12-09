@@ -7,18 +7,20 @@ import os
 import shutil
 import subprocess
 import sys
+from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from hashlib import sha256
 from pathlib import Path
 from tempfile import mkdtemp
+from time import sleep
 from uuid import uuid4
 
 from backend.demo import BRANCH, REPOSITORY, ROOT, SOURCE_PATH, usage_payload
 from backend.event_store import EventStore
 from backend.events import Event, EventDraft, EventType, JsonValue
-from backend.execution_control import ExecutionControl
+from backend.execution_control import BudgetExceeded, ExecutionControl, ExecutionStopped
 from backend.fixture_checks import failed_cases
 from backend.gemini_adapter import GEMINI_MODELS, GeminiAdapter, GeminiSession, review_input
 from backend.policy import Operation, PolicyConfig, PolicyDenied
@@ -151,12 +153,19 @@ def write_fixture(root: Path, source: str, cases: list[tuple[str, int, int | boo
 
 
 @contextmanager
-def candidate_directory(pool: Path):
+def candidate_directory(pool: Path, remaining: Callable[[], float]):
     # Reconciliation and active checkouts share this lock across processes.
     pool.mkdir(mode=0o700, exist_ok=True)
     fd = os.open(pool, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
+        while True:
+            remaining()
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                sleep(min(0.05, remaining()))
+        remaining()
         yield
     finally:
         os.close(fd)
@@ -172,15 +181,17 @@ def remove_candidate(root: Path, emit, *, recovery: bool) -> None:
         })
 
 
-def recover_candidates(pool: Path, emit) -> None:
-    with candidate_directory(pool):
+def recover_candidates(pool: Path, emit, remaining: Callable[[], float]) -> None:
+    with candidate_directory(pool, remaining):
         for root in sorted(pool.glob("candidate-*")):
             remove_candidate(root, emit, recovery=True)
 
 
 @contextmanager
-def candidate_worktree(pool: Path, evidence: Path, base_sha: str, emit):
-    with candidate_directory(pool):
+def candidate_worktree(
+    pool: Path, evidence: Path, base_sha: str, emit, remaining: Callable[[], float],
+):
+    with candidate_directory(pool, remaining):
         root = Path(mkdtemp(prefix="candidate-", dir=pool))
         try:
             # evidence is the Git repository initialized by run_discovery with
@@ -212,15 +223,21 @@ def apply_candidate(root: Path, patch: Patch, finding: Finding, policy: PolicyCo
     return read_candidate(root)
 
 
-def run_discovery(store: EventStore, policy: PolicyConfig, evidence: Path) -> dict[str, JsonValue]:
-    """Start an isolated demo from its goal and leave its local Git history on disk."""
+def run_discovery(
+    store: EventStore, policy: PolicyConfig, evidence: Path, *, delivery_id: str | None = None,
+) -> dict[str, JsonValue]:
+    """Dispatch at most once per delivery in this database, including after interruption."""
+    if delivery_id is None:
+        delivery_id = str(uuid4())
+    if not delivery_id.strip():
+        raise ValueError("delivery ID must be nonblank")
     if policy.mode != "live" or policy.max_agents < 3:
         raise PolicyDenied("discovery requires live mode and three allowed agents")
     operation = Operation(REPOSITORY, BRANCH, "provider_call")
     policy.authorize(PROJECT, operation, root=ROOT)
     for tool in ("read_file", "write_file"):
         policy.authorize(PROJECT, Operation(REPOSITORY, BRANCH, tool, PATHS), root=ROOT)
-    baseline = read_candidate(ROOT)
+    evidence = evidence.resolve()
 
     with store._atomic_write() as db:
         project = db.execute(
@@ -232,8 +249,42 @@ def run_discovery(store: EventStore, policy: PolicyConfig, evidence: Path) -> di
         elif (project["repo_ref"], project["default_branch"]) != (REPOSITORY, BRANCH):
             raise PolicyDenied("existing project does not match the discovery fixture")
         goal = GOAL if project is None else project["goal"]
+        key = (PROJECT, delivery_id)
+        delivery = db.execute(
+            """SELECT evidence_path, result FROM discovery_deliveries
+               WHERE project_id = ? AND delivery_id = ?""", key,
+        ).fetchone()
+        if delivery is not None:
+            if delivery["evidence_path"] != str(evidence):
+                raise ValueError("delivery ID already belongs to a different evidence path")
+            if delivery["result"] is None:
+                return {"mode": "live", "correlation_id": delivery_id, "status": "waiting",
+                        "reason": "delivery_incomplete"}
+            return json.loads(delivery["result"])
+        db.execute(
+            "INSERT INTO discovery_deliveries (project_id, delivery_id, evidence_path) VALUES (?, ?, ?)",
+            (*key, str(evidence)),
+        )
 
-    evidence = evidence.resolve()
+    try:
+        result = _discover(store, policy, evidence, operation, goal, delivery_id)
+    except (BudgetExceeded, ExecutionStopped) as error:
+        result = {"mode": "live", "correlation_id": delivery_id, "status": "waiting",
+                  "reason": str(error)}
+    except ProviderTimeout:
+        result = {"mode": "live", "correlation_id": delivery_id, "status": "stopped",
+                  "reason": "provider_or_tick_timeout"}
+    with store._transaction(write=True) as db:
+        db.execute(
+            "UPDATE discovery_deliveries SET result = ? WHERE project_id = ? AND delivery_id = ?",
+            (json.dumps(result), *key),
+        )
+    return result
+
+
+def _initialize_evidence(
+    evidence: Path, baseline: tuple[str, list[tuple[str, int, int | bool]]],
+) -> str:
     evidence.mkdir(mode=0o700)
     git(evidence, "init", "--initial-branch=main", "--template=")
     write_fixture(evidence, *baseline)
@@ -241,7 +292,15 @@ def run_discovery(store: EventStore, policy: PolicyConfig, evidence: Path) -> di
     git(evidence, "commit", "-m", "Snapshot discovery fixture")
     base_sha = git(evidence, "rev-parse", "HEAD")
     git(evidence, "switch", "--detach", base_sha)
+    return base_sha
 
+
+def _discover(
+    store: EventStore, policy: PolicyConfig, evidence: Path, operation: Operation,
+    goal: str, correlation_id: str,
+) -> dict[str, JsonValue]:
+    baseline = read_candidate(ROOT)
+    base_sha = None
     findings = []
     if "is_adult" in failed_cases(*baseline):
         findings.append(BOUNDARY)
@@ -250,7 +309,6 @@ def run_discovery(store: EventStore, policy: PolicyConfig, evidence: Path) -> di
 
     planner, implementer, reviewer = (GeminiSession.open(role) for role in ("planner", "implementer", "reviewer"))
     control = ExecutionControl(store, PROJECT, policy, checkout=ROOT)
-    correlation_id = str(uuid4())
     db_path = store.path.resolve()
     pool = db_path.with_name(f".{db_path.name}.discovery-worktrees")
     completed: list[str] = []
@@ -261,7 +319,10 @@ def run_discovery(store: EventStore, policy: PolicyConfig, evidence: Path) -> di
 
     for finding in findings:
         # Each finding has its own finite tick and reservation, sharing the daily budget.
-        reservation = control.reserve(str(uuid4()), operation, provider_calls=(3 + retries * 2) * model_count)
+        reservation = control.reserve(
+            f"discovery:{correlation_id}:{finding.key}", operation,
+            provider_calls=(3 + retries * 2) * model_count,
+        )
         run_id = reservation.reservation_id
         worker = implementer
 
@@ -319,7 +380,9 @@ def run_discovery(store: EventStore, policy: PolicyConfig, evidence: Path) -> di
                 }, worker)
 
         try:
-            recover_candidates(pool, emit)
+            recover_candidates(pool, emit, remaining)
+            if base_sha is None:
+                base_sha = _initialize_evidence(evidence, baseline)
             proposal = call(planner, "propose",
                             f"{goal}\nObserved at {base_sha}: {finding.evidence}. "
                             f"Produce criteria for {finding.path}. {finding.criterion}")
@@ -331,7 +394,7 @@ def run_discovery(store: EventStore, policy: PolicyConfig, evidence: Path) -> di
                 "dependencies": [BOUNDARY.key] if finding == COVERAGE and BOUNDARY in findings else [],
             }, planner)
             emit(EventType.TASK_STATE_CHANGED, {"to": TaskState.RUNNING, "base_sha": base_sha}, worker)
-            with candidate_worktree(pool, evidence, base_sha, emit) as root:
+            with candidate_worktree(pool, evidence, base_sha, emit, remaining) as root:
                 verify(root, 0, stage="baseline")
             outcome = TaskState.BLOCKED
 
@@ -348,7 +411,7 @@ def run_discovery(store: EventStore, policy: PolicyConfig, evidence: Path) -> di
                     *criteria, f"The base is the full contents of {finding.path}. "
                     f"Use that repository-relative path as the only changed file.",
                 ))
-                with candidate_worktree(pool, evidence, base_sha, emit) as root:
+                with candidate_worktree(pool, evidence, base_sha, emit, remaining) as root:
                     try:
                         candidate = apply_candidate(root, patch, finding, policy)
                     except (ValueError, KeyError, SyntaxError):
@@ -414,6 +477,7 @@ def run_discovery(store: EventStore, policy: PolicyConfig, evidence: Path) -> di
                     try:
                         git(evidence, "reset", "--hard", head_sha)
                         postcheck, _ = verify(evidence, attempt, stage="post_integration")
+                        remaining()
                         accepted = postcheck.payload["passed"] is True and postcheck.payload["test_sha"] == head_sha
                         decision["post_integration_verification_id"] = postcheck.event_id
                         if accepted:
@@ -459,6 +523,8 @@ def run_discovery(store: EventStore, policy: PolicyConfig, evidence: Path) -> di
         finally:
             control.release(run_id)
 
+    if base_sha is None:
+        base_sha = _initialize_evidence(evidence, baseline)
     git(evidence, "switch", "main")
     summary = {
         "mode": "live", "correlation_id": correlation_id, "goal": goal,

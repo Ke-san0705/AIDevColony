@@ -37,6 +37,7 @@ def main() -> int:
     discover = commands.add_parser("live-discover", help="discover and repair the local demo fixture")
     discover.add_argument("--db", type=Path, required=True)
     discover.add_argument("--policy", type=Path, required=True)
+    discover.add_argument("--delivery-id", help="stable run identifier to reuse on redelivery")
     discover.add_argument("--evidence", type=Path, required=True, help="new directory for the fixture Git history")
     serve = commands.add_parser("serve", help="serve the local read-only API")
     serve.add_argument("--db", type=Path, required=True)
@@ -70,8 +71,8 @@ def main() -> int:
             elif args.command == "live-sessions":
                 result = run_live_sessions(store, policy)
             elif args.command == "live-discover":
-                result = run_discovery(store, policy, args.evidence)
-                exit_code = int(len(result["completed"]) != result["discovered"])
+                result = run_discovery(store, policy, args.evidence, delivery_id=args.delivery_id)
+                exit_code = int("status" in result or len(result["completed"]) != result["discovered"])
             else:
                 result = asdict(tick(store, args.project, args.agent, policy))
     except (KeyError, ValueError, OSError, sqlite3.Error, RuntimeError, subprocess.SubprocessError) as error:

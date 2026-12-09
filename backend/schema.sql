@@ -184,4 +184,13 @@ ON execution_reservations (project_id, utc_day);
 CREATE INDEX IF NOT EXISTS execution_reservations_active
 ON execution_reservations (project_id) WHERE active = 1;
 
+-- A committed claim precedes live effects. NULL means the outcome is uncertain.
+CREATE TABLE IF NOT EXISTS discovery_deliveries (
+    project_id TEXT NOT NULL REFERENCES projects (project_id),
+    delivery_id TEXT NOT NULL,
+    evidence_path TEXT NOT NULL,
+    result TEXT CHECK (json_valid(result) AND json_type(result) = 'object'),
+    PRIMARY KEY (project_id, delivery_id)
+);
+
 COMMIT;
