@@ -91,3 +91,19 @@ code { color: #b4cade; }
   .workspace { grid-template-columns: 1fr; }
   .map-canvas { height: clamp(245px, 62vw, 460px); }
 }
+.timeline-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 8px 16px;
+  border-bottom: 1px solid #304252;
+}
+.timeline-tools label, .evidence { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.timeline-tools label { min-width: 0; }
+.timeline-tools input { max-width: 100%; }
+.evidence { margin-inline: 4px; }
+a { color: #a6e2cc; }
+details { margin-top: 10px; border-top: 1px solid #304252; }
+summary { cursor: pointer; min-height: 44px; padding-block: 11px; }
+.discussion-feed { max-height: 360px; overflow: auto; }

@@ -118,8 +118,9 @@ _DISCUSSION_FIELDS = {
         "role", "from_agent_id", "to_agent_id", "evidence_refs",
     ),
 }
+_EVIDENCE_LINKS = ("pr_url", "commit_url", "ci_url", "test_url")
 _EVIDENCE_FIELDS = (
-    "evidence_refs", "base_sha", "head_sha", "test_sha", "base_digest", "head_digest",
+    *_EVIDENCE_LINKS, "evidence_refs", "base_sha", "head_sha", "test_sha", "base_digest", "head_digest",
     "verdict", "passed", "decision", "simulation", "exit_code", "attempt",
 )
 
@@ -251,7 +252,8 @@ def _update_task(task: TaskView, event: Event) -> None:
             task.attempts = _fact(event, attempt)
 
     fields = _select(payload, _EVIDENCE_FIELDS)
-    if (kind in _ACTIVITY_ROOMS or fields.get("evidence_refs")) and fields:
+    if fields and (kind in _ACTIVITY_ROOMS or fields.get("evidence_refs") or
+                   any(fields.get(key) for key in _EVIDENCE_LINKS)):
         task.evidence.append(_fact(event, fields))
 
 

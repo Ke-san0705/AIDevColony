@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 from backend.api import create_app
 from backend.demo import IMPLEMENTER, PROJECT, seed_demo
 from backend.event_store import EventStore
-from backend.events import Event, EventType
+from backend.events import Event, EventDraft, EventType
 from backend.policy import load_policy
 from backend.projection import Room, project_events
 from backend.state_machine import OrganizationState, TaskState
@@ -190,3 +190,29 @@ def test_project_sqlite_and_api_replay(tmp_path):
         source = by_id[item.event_id]
         assert item.mode == source.mode
         assert all(source.payload[key] == value for key, value in item.value.items())
+
+
+def test_ui_snapshot_replays_a_read_only_prefix(tmp_path):
+    db = tmp_path / "replay.db"
+    store = EventStore(db, reducer=reduce_tick)
+    store.create_project(PROJECT, repo_ref="local/demo", goal="Replay", default_branch="main", state="running")
+    records = [
+        store.append(EventDraft.model_validate(item.model_dump(exclude={"sequence"})))
+        for item in [
+            event(1, EventType.RUN_CHECKPOINTED, {"state": "DISCOVER"}),
+            event(2, EventType.RUN_CHECKPOINTED, {"state": "WAITING"}),
+            event(3, EventType.AGENT_STATUS_CHANGED, {"to": "running"}, agent_id="worker"),
+        ]
+    ]
+    endpoint = f"/api/projects/{PROJECT}/snapshot/ui"
+    with TestClient(create_app(db)) as client:
+        empty = client.get(endpoint, params={"through": 0}).json()
+        assert empty["last_sync_cursor"] == 0
+        assert empty["activity_state"] is None
+        waiting = client.get(endpoint, params={"through": records[1].sequence}).json()
+        assert waiting["activity_state"]["value"] == "WAITING"
+        assert waiting["last_sync_event_id"] == records[1].event_id
+        assert waiting["agents"] == {}
+        assert client.get(endpoint).json()["agents"]["worker"]["status"]["value"] == "running"
+        assert client.get(endpoint, params={"through": -1}).status_code == 422
+    assert store.read(PROJECT) == records

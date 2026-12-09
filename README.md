@@ -118,3 +118,14 @@ python -m backend serve --db ./demo.db --port 8765
 ブラウザーで `http://127.0.0.1:8765/` を開く。FastAPI がビルド済みの画面と API を同じオリジンで配信する。
 開発時は API サーバーを起動したまま `npm --prefix frontend run dev` を実行する。
 Vite のプロキシ先を変更するには `ADC_API_ORIGIN` を指定する。
+
+箱庭 UI のブラウザーテストは、一時 SQLite DB に記録済みイベントを用意して読み取り API を起動する。
+バックエンドの依存関係をインストールした Python 環境を有効にして実行する。
+
+```sh
+npm --prefix frontend exec -- playwright install chromium
+npm --prefix frontend test
+```
+
+既存の Chromium を使う場合は `ADC_CHROMIUM` に実行ファイルのパスを指定する。
+別の Python を使う場合は `ADC_PYTHON` に実行ファイルのパスを指定する。

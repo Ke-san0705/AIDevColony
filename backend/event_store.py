@@ -134,24 +134,29 @@ class EventStore:
         )
         return event
 
-    def read(self, project_id: str, *, after: int = 0, limit: int = -1) -> list[Event]:
+    def read(self, project_id: str, *, after: int = 0, limit: int = -1,
+             through: int = MAX_SEQUENCE) -> list[Event]:
         """Read events strictly after the project cursor, in sequence order.
 
-        A limit of -1 reads the full remainder of the stream.
+        The optional through cursor is inclusive. A limit of -1 reads all matches.
         """
         if type(after) is not int or not 0 <= after <= MAX_SEQUENCE:
             raise ValueError("after must be a nonnegative SQLite integer")
+        if type(through) is not int or not 0 <= through <= MAX_SEQUENCE:
+            raise ValueError("through must be a nonnegative SQLite integer")
         project_id = _PROJECT_ID.validate_python(project_id)
         with self._transaction() as db:
-            return list(self._events(db, project_id, after, limit=limit))
+            return list(self._events(db, project_id, after, limit=limit, through=through))
 
     @staticmethod
     def _events(
         db: sqlite3.Connection, project_id: str, after: int, *, limit: int = -1,
+        through: int = MAX_SEQUENCE,
     ) -> Iterator[Event]:
         rows = db.execute(
-            "SELECT * FROM events WHERE project_id = ? AND sequence > ? ORDER BY sequence LIMIT ?",
-            (project_id, after, limit),
+            "SELECT * FROM events WHERE project_id = ? AND sequence > ? AND sequence <= ? "
+            "ORDER BY sequence LIMIT ?",
+            (project_id, after, through, limit),
         )
         for row in rows:
             yield EventStore._decode_event(row)
