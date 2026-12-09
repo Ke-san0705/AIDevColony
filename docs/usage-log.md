@@ -51,3 +51,4 @@ Gemini API の使用量（usageMetadata）を記録する台帳。
 | 2026-12-09 20:5x JST | PR #77（Issue #72）Gemini 評価（2回目） | gemini-3.5-flash | 1403 | 1071 | 5687 | 思考トークン 3213。評価結果：マージ可・[低] 指摘1件（同上、将来のイベント挿入への堅牢性のみ）のみで動作影響なし。PR #77 をマージ（a0814d4）。監視側で pytest を再実行し 462 件成功を確認 |
 | 2026-12-09 21:0x JST | PR #78（Issue #73）Gemini 評価 | gemini-3.5-flash | 4690 | 543 | 7217 | 思考トークン 1984。評価結果：MERGEABLE・指摘なし。PR #78 をマージ（b1b4281）。監視側で pytest を再実行し 473 件成功を確認 |
 | 2026-12-09 21:2x JST | PR #79（Issue #74）Gemini 評価 | gemini-3.5-flash-lite | 9930 | 493 | 10423 | 思考トークン未記録。評価結果：98/100・mergeable・指摘なし。gemini-3.5-flash は 503 のため 3.5-flash-lite で評価。PR #79 をマージ（a888a5c）。監視側で pytest を再実行し 479 件成功を確認 |
+| 2026-12-09 21:3x JST | PR #80（Issue #76）Gemini 評価 | gemini-3.5-flash-lite | 3265 | 666 | 3931 | 思考トークン未記録。評価結果：100/100・MERGEABLE・指摘なし。gemini-3.5-flash は 429 のため 3.5-flash-lite で評価。PR #80 をマージ（2f6ed9a）。監視側で pytest を再実行し 479 件成功を確認 |
