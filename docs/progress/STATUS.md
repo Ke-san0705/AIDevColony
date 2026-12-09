@@ -157,7 +157,7 @@ python -m pytest
 
 ## AC-01〜12 の状態
 
-AC-01・AC-02・AC-04・AC-06・AC-08・AC-09 は live／ローカル実測で PASS。AC-06 は P5-03 のローカル独立ワーカー実証で PASS に更新（2026-12-09）。AC-08 は P5-05 のローカル live CLI 実証で PASS に更新（2026-12-09）。AC-03・AC-05・AC-07・AC-10・AC-11・AC-12 は NOT_RUN（詳細と根拠は docs/progress/VALIDATION.md）。P1 の出口テストは AC の前提整備であり、AC の状態は変えない。
+AC-01・AC-02・AC-03・AC-04・AC-05・AC-06・AC-08・AC-09 は live／ローカル実測で PASS。AC-06 は P5-03 のローカル独立ワーカー実証で PASS に更新（2026-12-09）。AC-08 は P5-05 のローカル live CLI 実証で PASS に更新（2026-12-09）。AC-03 は P7-01 の監視側 live 実行で PASS に更新（2026-12-09）、AC-05 は P7-02 の監視側 live 実行で PASS に更新（2026-12-09）。AC-07・AC-10・AC-11・AC-12 は NOT_RUN（詳細と根拠は docs/progress/VALIDATION.md）。P1 の出口テストは AC の前提整備であり、AC の状態は変えない。
 
 ## 費用・利用量
 
@@ -178,6 +178,7 @@ AC-01・AC-02・AC-04・AC-06・AC-08・AC-09 は live／ローカル実測で P
 - P5 開始（2026-12-09）：P5 設計案（docs/design/p5-design-2026-12-09.md）をユーザーの新ルールにより承認扱いで開始。BACKLOG に P5-01〜06 を追加し、Issue を作成した。永続ストアは専用ブランチ `adc-state` 方式に決定。P5 の完了も製品の完成ではない
 - P6 開始（2026-12-09）：P6 設計案（docs/design/p6-design-2026-12-09.md）をユーザーの新ルールにより承認扱いで開始。BACKLOG に P6-01〜06 を追加し、Issue を作成した。残る未検証 AC（03・05・07・10・11・12）の実証と、比較実験（experiment_group_id）の実装。Codex／Muse の製品内 adapter 化は P6 では実装しない。P6 の完了も製品の完成ではない
 - P6 完了（2026-12-09）：Issue #61〜#66 すべてクローズ。P6 の完了は製品の完成ではない（AC-03・AC-05・AC-07・AC-10・AC-11・AC-12 は NOT_RUN。VALIDATION.md のとおり）。tick ワークフローは未設置のため実 Actions の証拠は未取得（設置後に Issue を開き直して証拠を取る）
+- P7 完了（2026-12-09）：Issue #72〜#76 すべてクローズ。P7 の完了は製品の完成ではない（AC-03・AC-05 は live 実測で PASS、AC-07・AC-10・AC-11・AC-12 は NOT_RUN。VALIDATION.md のとおり）。tick ワークフローは未設置のため実 Actions の証拠は未取得（設置後に Issue を開き直して証拠を取る）
 
 
 
@@ -192,4 +193,4 @@ AC-01・AC-02・AC-04・AC-06・AC-08・AC-09 は live／ローカル実測で P
 | P7-02 AC-05 再配信シナリオの実装 | #73 | 完了（PR #78 をマージ b1b4281、Issue #73 クローズ。監視側 live 実行で AC-05 の再配信前後の照合項目がすべて一致し、VALIDATION.md で AC-05 を PASS に更新。証拠は監視側に保管） |
 | P7-03 AC-10 検証器のコンテナ隔離ランナー | #74 | 完了（PR #79 をマージ a888a5c、Issue #74 クローズ。監視側で pytest を再実行し 479 件成功。AC-10 全体は NOT_RUN のまま維持し、判定根拠を VALIDATION.md に記録） |
 | P7-04 実 Actions 証拠の取得 | #75 | 完了（設置待ち。2026-12-09 21:25 JST に API で確認したところ tick ワークフロー未設置（404）のため Codex タスクは開始せず、設置待ちを VALIDATION.md に記録し AC-07・AC-11・AC-12 は NOT_RUN のまま Issue #75 をコメント付きでクローズ） |
-| P7-05 P7 出口の証明 | #76 | 実装中（Codex タスクを 2026-12-09 21:28 JST に開始、Working。タスク URL：https://chatgpt.com/local/client-new-thread:fca0bd7d-e017-4bf9-bc4f-881b42d4ed5f） |
+| P7-05 P7 出口の証明 | #76 | 完了（PR #80 をマージ 2f6ed9a、Issue #76 自動クローズ。証拠パック docs/progress/evidence/p7-05/README.md を集約し、VALIDATION.md に P7-05 の判定根拠を記録。AC-03・AC-05 は PASS、AC-07・AC-10・AC-11・AC-12 は NOT_RUN のまま） |
