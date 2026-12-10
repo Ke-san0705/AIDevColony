@@ -4,11 +4,12 @@ import argparse
 import json
 import sqlite3
 import subprocess
+import sys
 from contextlib import nullcontext
 from dataclasses import asdict
 from pathlib import Path
 
-from backend.demo import seed_demo
+from backend.demo import IMPLEMENTER, PROJECT, seed_demo
 from backend.discovery import AC03_SCENARIO, COMPARISON_SCENARIO, run_discovery
 from backend.event_store import EventStore
 from backend.live import LIVE_MODE, run_live_sessions
@@ -16,6 +17,7 @@ from backend.mock_adapter import DEMO_MODE, DEMO_TASKS
 from backend.policy import DEFAULT_POLICY_PATH, load_policy
 from backend.state_sync import synced_database
 from backend.tick import reduce_tick, tick
+from backend.worker import DEFAULT_WORKER_DB, run_worker, run_worker_task
 
 
 def main() -> int:
@@ -27,6 +29,16 @@ def main() -> int:
     run.add_argument("--project", required=True)
     run.add_argument("--agent", required=True)
     run.add_argument("--policy", type=Path, default=DEFAULT_POLICY_PATH)
+    worker = commands.add_parser("worker", help="run the resident demo worker")
+    worker.add_argument("--db", type=Path, default=DEFAULT_WORKER_DB)
+    worker.add_argument("--project", default=PROJECT)
+    worker.add_argument("--agent", default=IMPLEMENTER)
+    worker.add_argument("--policy", type=Path, default=DEFAULT_POLICY_PATH)
+    child = commands.add_parser("worker-task")
+    child.add_argument("--db", type=Path, required=True)
+    child.add_argument("--project", required=True)
+    child.add_argument("--policy", type=Path, required=True)
+    child.add_argument("request")
     seed = commands.add_parser("seed-demo", help="register mock agents and submit a demo task")
     seed.add_argument("--db", type=Path, required=True)
     seed.add_argument("--scenario", choices=DEMO_TASKS, default="coverage")
@@ -64,11 +76,16 @@ def main() -> int:
         if args.command == "tick" and remote is None and not args.db.is_file():
             raise FileNotFoundError
         policy = load_policy(args.policy)
+        if args.command == "worker":
+            run_worker(args.db, args.project, args.agent, policy, args.policy)
+            return 0
         database = synced_database(remote, args.db) if remote is not None else nullcontext(args.db)
         with database as path:
             store = EventStore(path, reduce_tick)
             if args.command == "seed-demo":
                 result = {"mode": DEMO_MODE, "task_id": seed_demo(store, policy, args.scenario)}
+            elif args.command == "worker-task":
+                result = run_worker_task(store, args.project, policy, args.request)
             elif args.command == "live-sessions":
                 result = run_live_sessions(store, policy)
             elif args.command == "live-discover":
@@ -79,7 +96,8 @@ def main() -> int:
             else:
                 result = asdict(tick(store, args.project, args.agent, policy))
     except (KeyError, ValueError, OSError, sqlite3.Error, RuntimeError, subprocess.SubprocessError) as error:
-        print(json.dumps({"mode": mode, "error": type(error).__name__}))
+        print(json.dumps({"mode": mode, "error": type(error).__name__}),
+              file=sys.stderr if args.command == "worker-task" else sys.stdout)
         return 1
 
     print(json.dumps(result))
