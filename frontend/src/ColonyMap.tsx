@@ -1,12 +1,9 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import type { PointerEvent } from 'react';
 import { roomLabels, statusLabel } from './colony';
-import type { Agent, Room } from './colony';
+import type { Agent } from './colony';
+import { drawOffice, officeBounds, officeRooms, project } from './isometricOffice';
 
-const rooms: Room[] = ['meeting', 'development', 'research', 'experiment', 'library', 'verification', 'lounge'];
-const tones = ['#b6adef', '#82dbbe', '#9cc7ed', '#f0b68c', '#d8a6ca', '#ebd08b', '#aab8ca'];
-const width = 840;
-const roomHeight = 112;
 const point = { x: 0, y: 0 };
 
 type Props = {
@@ -32,32 +29,36 @@ export function ColonyMap({ agents, selected, select, stale, motion }: Props) {
     return () => observer.disconnect();
   }, []);
 
-  let top = 16;
-  const layout = rooms.map((room, index) => {
-    const members = Object.entries(agents).filter(([, agent]) => agent.room.value === room);
-    const columns = room === 'lounge' ? 4 : 2;
-    const box = {
-      room, members, columns, x: index % 2 ? 428 : 16, y: top,
-      w: room === 'lounge' ? 808 : 396,
-      h: Math.max(roomHeight, 52 + Math.ceil(members.length / columns) * 49),
-      tone: tones[index],
-    };
-    if (index % 2 || room === 'lounge') {
-      const previousCount = Object.values(agents).filter(agent => agent.room.value === rooms[index - 1]).length;
-      top += (room === 'lounge' ? box.h : Math.max(box.h, 52 + Math.ceil(previousCount / 2) * 49)) + 16;
-    }
-    return box;
-  });
-  const tokens = layout.flatMap(box => box.members.map(([id, agent], index) => ({
-    id, agent, tone: box.tone,
-    x: box.x + 12 + (index % box.columns) * 190,
-    y: box.y + 47 + Math.floor(index / box.columns) * 49,
-  })));
-  const scale = Math.min(size.width / width, size.height / top) * zoom;
+  const layout = officeRooms.map(room => ({
+    ...room,
+    members: Object.entries(agents).filter(([, agent]) => agent.room.value === room.room),
+  }));
+  const tokens = layout.flatMap(room => {
+    if (!room.members.length) return [];
+    const columns = Math.min(room.members.length, room.room === 'lounge' ? 8 : 3);
+    const rows = Math.ceil(room.members.length / columns);
+    return room.members.map(([id, agent], index) => {
+      const column = index % columns;
+      const row = Math.floor(index / columns);
+      return {
+        id, agent, tone: room.tone,
+        ...project(room.x + room.width * (column + 1) / (columns + 1),
+          room.y + 58 + 36 * (row + 1) / (rows + 1)),
+      };
+    });
+  }).sort((a, b) => a.y - b.y);
+  // The margin reserves space for labels that stay legible at mobile widths.
+  const scale = Math.max(0, Math.min((size.width - 24) / officeBounds.width,
+    (size.height - 32) / officeBounds.height)) * zoom;
   const origin = {
-    x: (size.width - width * scale) / 2 + pan.x,
-    y: (size.height - top * scale) / 2 + pan.y,
+    x: (size.width - officeBounds.width * scale) / 2 - officeBounds.left * scale + pan.x,
+    y: (size.height - officeBounds.height * scale) / 2 - officeBounds.top * scale + pan.y,
   };
+  const markers = tokens.map(token => ({
+    ...token,
+    x: origin.x + token.x * scale,
+    y: origin.y + token.y * scale,
+  }));
 
   useLayoutEffect(() => {
     const el = canvas.current!;
@@ -67,51 +68,73 @@ export function ColonyMap({ agents, selected, select, stale, motion }: Props) {
     el.width = Math.round(size.width * dpr);
     el.height = Math.round(size.height * dpr);
     ctx.setTransform(dpr * scale, 0, 0, dpr * scale, dpr * origin.x, dpr * origin.y);
+    drawOffice(ctx);
 
-    const label = (value: string, x: number, y: number, color: string, font: string, max?: number) => {
-      ctx.font = font + ' system-ui, sans-serif';
-      ctx.fillStyle = color;
-      if (max && ctx.measureText(value).width > max) {
-        const characters = Array.from(value);
-        while (characters.length && ctx.measureText(characters.join('') + '…').width > max) characters.pop();
-        value = characters.join('') + '…';
-      }
-      ctx.fillText(value, x, y);
-    };
-    const rect = (x: number, y: number, w: number, h: number, radius: number, fill: string, stroke: string) => {
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+
+    for (const { id, x, y, tone } of markers) {
       ctx.beginPath();
-      ctx.roundRect(x, y, w, h, radius);
-      ctx.fillStyle = fill;
+      ctx.arc(x, y, selected === id ? 8 : 7, 0, 2 * Math.PI);
+      ctx.fillStyle = stale ? '#aab8ca' : tone;
       ctx.fill();
-      ctx.strokeStyle = stroke;
+      ctx.lineWidth = selected === id ? 2.5 : 1.5;
+      ctx.strokeStyle = selected === id ? '#101923' : '#475669';
       ctx.stroke();
+      ctx.fillStyle = '#101923';
+      ctx.font = '700 10px system-ui, sans-serif';
+      ctx.fillText(Array.from(id.replace(/^demo-/, ''))[0]?.toUpperCase() ?? '?', x, y + 0.5, 10);
+    }
+
+    const plaque = (value: string, x: number, y: number, maxWidth: number, border: string) => {
+      ctx.font = '600 12px system-ui, sans-serif';
+      const width = Math.min(maxWidth, Math.ceil(ctx.measureText(value).width) + 12);
+      const center = Math.max(width / 2 + 2, Math.min(x, size.width - width / 2 - 2));
+      if (x < 0 || x > size.width || y < 0 || y > size.height) return;
+      ctx.beginPath();
+      ctx.roundRect(center - width / 2, y - 10, width, 20, 4);
+      ctx.fillStyle = '#151f2b';
+      ctx.fill();
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = border;
+      ctx.stroke();
+      ctx.fillStyle = '#e9f1fb';
+      ctx.fillText(value, center, y + 0.5, width - 12);
     };
 
-    for (const { room, x, y, w, h, tone, members } of layout) {
-      rect(x, y, w, h, 11, '#182737', '#314659');
-      ctx.fillStyle = tone;
-      ctx.fillRect(x + 15, y + 16, 4, 19);
-      label(roomLabels[room], x + 28, y + 31, '#eef4fc', '600 19px');
-      label(String(members.length) + ' 個体', x + w - 65, y + 30, '#a9bbce', '14px');
-      if (!members.length) label('個体なし', x + 17, y + 76, '#a9bbce', '15px');
+    for (const room of layout) {
+      const anchor = project(room.x + room.width, room.y + room.depth);
+      plaque(roomLabels[room.room] + ' · ' + room.members.length,
+        origin.x + anchor.x * scale, origin.y + anchor.y * scale, size.width - 4, room.tone);
     }
-    for (const { id, agent, x, y, tone } of tokens) {
-      const active = selected === id;
-      rect(x, y, 181, 44, 7, active ? '#354b60' : '#223649', active ? '#f3dd99' : '#41556a');
-      rect(x + 7, y + 8, 27, 27, 6, stale ? '#8394a6' : tone, '#1c2938');
-      label(Array.from(id.replace(/^demo-/, ''))[0]?.toUpperCase() ?? '?', x + 14, y + 27, '#122034', '700 15px');
-      label(id, x + 42, y + 17, '#f2f6fc', '600 13px', 134);
-      label(stale ? '状態未確認' : statusLabel(agent.status?.value), x + 42, y + 35, '#c6d4e2', '13px', 132);
+
+    const current = markers.find(marker => marker.id === selected);
+    if (current) {
+      const status = stale ? '状態未確認' : statusLabel(current.agent.status?.value);
+      const value = current.id + ' ／ ' + status;
+      plaque(value, 0, 13, size.width - 4, '#a6e2cc');
     }
-  }, [layout, tokens, origin, scale, size, selected, stale]);
+  }, [layout, markers, origin, scale, size, selected, stale]);
 
   function release(event: PointerEvent<HTMLCanvasElement>) {
     if (drag.current && !drag.current.moved && scale) {
       const rect = event.currentTarget.getBoundingClientRect();
-      const x = (event.clientX - rect.left - origin.x) / scale;
-      const y = (event.clientY - rect.top - origin.y) / scale;
-      const hit = tokens.find(token => x >= token.x && x <= token.x + 181 && y >= token.y && y <= token.y + 44);
-      if (hit) select(hit.id);
+      const x = event.clientX - rect.left;
+      const y = event.clientY - rect.top;
+      // Where targets overlap, choose the closest marker to the tap.
+      let distance = Infinity;
+      let hit: string | undefined;
+      for (const marker of markers) {
+        const dx = x - marker.x;
+        const dy = y - marker.y;
+        const candidate = Math.hypot(dx, dy);
+        if (Math.abs(dx) <= 22 && Math.abs(dy) <= 22 && candidate <= distance) {
+          distance = candidate;
+          hit = marker.id;
+        }
+      }
+      if (hit !== undefined) select(hit);
     }
     drag.current = null;
   }
@@ -125,7 +148,7 @@ export function ColonyMap({ agents, selected, select, stale, motion }: Props) {
       <canvas
         ref={canvas}
         role="img"
-        aria-label="コロニーの部屋マップ。個体は下の選択欄からも選べます"
+        aria-label={layout.map(room => roomLabels[room.room] + ' ' + room.members.length + '個体').join('、')}
         className={motion ? 'map-canvas motion' : 'map-canvas'}
         onPointerDown={event => {
           if (event.button !== 0 || !event.isPrimary) return;
