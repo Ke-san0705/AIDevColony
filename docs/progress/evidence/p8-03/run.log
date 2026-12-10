@@ -1,0 +1,52 @@
+2026-12-10T13:37:32Z
+71f27d2ac97cf00ef856a2543a3a7b008faaed14
+Python 3.12.3
+Linux 7.0.0-56-generic x86_64
+AC-07 {"phase": "start", "observed_at": "2026-12-10T13:37:32.660790+00:00", "mode": "demo", "adapter": "mock", "demo_delay_seconds": 30, "term_grace_seconds": 3, "state_poll_seconds": 0.05}
+AC-07 {"phase": "running", "observed_at": "2026-12-10T13:37:33.634148+00:00", "worker_pid": 73401, "child_pid": 73407, "pgid": 73407, "task_id": "demo-add-double-coverage", "state": "RUNNING"}
+AC-07 {"phase": "stop_requested", "observed_at": "2026-12-10T13:37:33.634225+00:00"}
+AC-07 {"phase": "stop_committed", "observed_at": "2026-12-10T13:37:33.635814+00:00", "sequence": 13, "event_at": "2026-12-10T13:37:33.634963+00:00", "command": "stop", "from": "RUNNING", "to": "STOPPED"}
+AC-07 {"phase": "child_reaped", "observed_at": "2026-12-10T13:37:33.882798+00:00", "child_pid": 73407, "pgid": 73407, "pid_absent": true, "group_absent": true, "worker_has_no_task_child": true, "elapsed_since_stop_seconds": 0.243249673000264}
+AC-07 {"phase": "reconciled", "observed_at": "2026-12-10T13:37:33.886962+00:00", "state": "RETRY_WAIT", "lease_present": false, "assignee_present": false, "reservation_active": false, "checkpoint_sequence": 16, "checkpoint_event_at": "2026-12-10T13:37:33.871095+00:00"}
+AC-07 {"phase": "held_stopped", "observed_at": "2026-12-10T13:37:34.895917+00:00", "state": "STOPPED", "new_claims": 0, "window_seconds": 1.0088575879999553}
+AC-07 {"phase": "resume_requested", "observed_at": "2026-12-10T13:37:34.896008+00:00"}
+AC-07 {"phase": "resume_committed", "observed_at": "2026-12-10T13:37:34.897708+00:00", "sequence": 17, "event_at": "2026-12-10T13:37:34.896845+00:00", "command": "resume", "from": "STOPPED", "to": "RUNNING"}
+AC-07 {"phase": "retry_child", "observed_at": "2026-12-10T13:37:34.931139+00:00", "worker_pid": 73401, "child_pid": 73412, "pgid": 73412}
+AC-07 {"phase": "completed", "observed_at": "2026-12-10T13:38:05.493395+00:00", "state": "SUCCEEDED", "claims_after_resume": 1, "retry_group_absent": true, "checkpoint_sequence": 33}
+AC-07 {"phase": "event", "observed_at": "2026-12-10T13:38:05.493469+00:00", "sequence": 1, "event_type": "agent.created", "event_at": "2026-12-10T13:37:32.665532+00:00", "task_id": null}
+AC-07 {"phase": "event", "observed_at": "2026-12-10T13:38:05.493489+00:00", "sequence": 2, "event_type": "agent.created", "event_at": "2026-12-10T13:37:32.666259+00:00", "task_id": null}
+AC-07 {"phase": "event", "observed_at": "2026-12-10T13:38:05.493503+00:00", "sequence": 3, "event_type": "agent.created", "event_at": "2026-12-10T13:37:32.666444+00:00", "task_id": null}
+AC-07 {"phase": "event", "observed_at": "2026-12-10T13:38:05.493514+00:00", "sequence": 4, "event_type": "budget.updated", "event_at": "2026-12-10T13:37:32.666628+00:00", "task_id": null}
+AC-07 {"phase": "event", "observed_at": "2026-12-10T13:38:05.493526+00:00", "sequence": 5, "event_type": "tool.started", "event_at": "2026-12-10T13:37:32.667086+00:00", "task_id": "demo-add-double-coverage"}
+AC-07 {"phase": "event", "observed_at": "2026-12-10T13:38:05.493543+00:00", "sequence": 6, "event_type": "task.proposed", "event_at": "2026-12-10T13:37:32.667582+00:00", "task_id": "demo-add-double-coverage"}
+AC-07 {"phase": "event", "observed_at": "2026-12-10T13:38:05.493564+00:00", "sequence": 7, "event_type": "tool.completed", "event_at": "2026-12-10T13:37:32.667736+00:00", "task_id": "demo-add-double-coverage"}
+AC-07 {"phase": "event", "observed_at": "2026-12-10T13:38:05.493582+00:00", "sequence": 8, "event_type": "budget.updated", "event_at": "2026-12-10T13:37:33.141903+00:00", "task_id": null}
+AC-07 {"phase": "event", "observed_at": "2026-12-10T13:38:05.493601+00:00", "sequence": 9, "event_type": "task.state.changed", "event_at": "2026-12-10T13:37:33.143045+00:00", "task_id": "demo-add-double-coverage", "from": "PROPOSED", "to": "READY"}
+AC-07 {"phase": "event", "observed_at": "2026-12-10T13:38:05.493620+00:00", "sequence": 10, "event_type": "task.claimed", "event_at": "2026-12-10T13:37:33.143470+00:00", "task_id": "demo-add-double-coverage", "from": "READY", "to": "CLAIMED"}
+AC-07 {"phase": "event", "observed_at": "2026-12-10T13:38:05.493649+00:00", "sequence": 11, "event_type": "task.state.changed", "event_at": "2026-12-10T13:37:33.621818+00:00", "task_id": "demo-add-double-coverage", "from": "CLAIMED", "to": "RUNNING"}
+AC-07 {"phase": "event", "observed_at": "2026-12-10T13:38:05.493665+00:00", "sequence": 12, "event_type": "tool.started", "event_at": "2026-12-10T13:37:33.623898+00:00", "task_id": "demo-add-double-coverage"}
+AC-07 {"phase": "event", "observed_at": "2026-12-10T13:38:05.493680+00:00", "sequence": 13, "event_type": "system.paused", "event_at": "2026-12-10T13:37:33.634963+00:00", "task_id": null, "from": "RUNNING", "to": "STOPPED", "command": "stop"}
+AC-07 {"phase": "event", "observed_at": "2026-12-10T13:38:05.493692+00:00", "sequence": 14, "event_type": "task.state.changed", "event_at": "2026-12-10T13:37:33.870169+00:00", "task_id": "demo-add-double-coverage", "from": "RUNNING", "to": "RETRY_WAIT"}
+AC-07 {"phase": "event", "observed_at": "2026-12-10T13:38:05.493704+00:00", "sequence": 15, "event_type": "decision.made", "event_at": "2026-12-10T13:37:33.870169+00:00", "task_id": "demo-add-double-coverage", "reason": "project_stop"}
+AC-07 {"phase": "event", "observed_at": "2026-12-10T13:38:05.493715+00:00", "sequence": 16, "event_type": "run.checkpointed", "event_at": "2026-12-10T13:37:33.871095+00:00", "task_id": null, "reason": "project_stop"}
+AC-07 {"phase": "event", "observed_at": "2026-12-10T13:38:05.493728+00:00", "sequence": 17, "event_type": "system.resumed", "event_at": "2026-12-10T13:37:34.896845+00:00", "task_id": null, "from": "STOPPED", "to": "RUNNING", "command": "resume"}
+AC-07 {"phase": "event", "observed_at": "2026-12-10T13:38:05.493740+00:00", "sequence": 18, "event_type": "budget.updated", "event_at": "2026-12-10T13:37:34.905606+00:00", "task_id": null}
+AC-07 {"phase": "event", "observed_at": "2026-12-10T13:38:05.493752+00:00", "sequence": 19, "event_type": "task.state.changed", "event_at": "2026-12-10T13:37:34.906533+00:00", "task_id": "demo-add-double-coverage", "from": "RETRY_WAIT", "to": "READY"}
+AC-07 {"phase": "event", "observed_at": "2026-12-10T13:38:05.493764+00:00", "sequence": 20, "event_type": "task.claimed", "event_at": "2026-12-10T13:37:34.906872+00:00", "task_id": "demo-add-double-coverage", "from": "READY", "to": "CLAIMED"}
+AC-07 {"phase": "event", "observed_at": "2026-12-10T13:38:05.493775+00:00", "sequence": 21, "event_type": "task.state.changed", "event_at": "2026-12-10T13:37:35.401675+00:00", "task_id": "demo-add-double-coverage", "from": "CLAIMED", "to": "RUNNING"}
+AC-07 {"phase": "event", "observed_at": "2026-12-10T13:38:05.493786+00:00", "sequence": 22, "event_type": "tool.started", "event_at": "2026-12-10T13:37:35.403516+00:00", "task_id": "demo-add-double-coverage"}
+AC-07 {"phase": "event", "observed_at": "2026-12-10T13:38:05.493798+00:00", "sequence": 23, "event_type": "tool.completed", "event_at": "2026-12-10T13:38:05.405567+00:00", "task_id": "demo-add-double-coverage"}
+AC-07 {"phase": "event", "observed_at": "2026-12-10T13:38:05.493813+00:00", "sequence": 24, "event_type": "task.state.changed", "event_at": "2026-12-10T13:38:05.407242+00:00", "task_id": "demo-add-double-coverage", "from": "RUNNING", "to": "VERIFYING"}
+AC-07 {"phase": "event", "observed_at": "2026-12-10T13:38:05.493830+00:00", "sequence": 25, "event_type": "verification.completed", "event_at": "2026-12-10T13:38:05.409041+00:00", "task_id": "demo-add-double-coverage"}
+AC-07 {"phase": "event", "observed_at": "2026-12-10T13:38:05.493863+00:00", "sequence": 26, "event_type": "task.state.changed", "event_at": "2026-12-10T13:38:05.410351+00:00", "task_id": "demo-add-double-coverage", "from": "VERIFYING", "to": "REVIEWING"}
+AC-07 {"phase": "event", "observed_at": "2026-12-10T13:38:05.493882+00:00", "sequence": 27, "event_type": "tool.started", "event_at": "2026-12-10T13:38:05.411742+00:00", "task_id": "demo-add-double-coverage"}
+AC-07 {"phase": "event", "observed_at": "2026-12-10T13:38:05.493898+00:00", "sequence": 28, "event_type": "tool.completed", "event_at": "2026-12-10T13:38:05.413092+00:00", "task_id": "demo-add-double-coverage"}
+AC-07 {"phase": "event", "observed_at": "2026-12-10T13:38:05.493914+00:00", "sequence": 29, "event_type": "task.review.completed", "event_at": "2026-12-10T13:38:05.414399+00:00", "task_id": "demo-add-double-coverage"}
+AC-07 {"phase": "event", "observed_at": "2026-12-10T13:38:05.493931+00:00", "sequence": 30, "event_type": "task.state.changed", "event_at": "2026-12-10T13:38:05.415656+00:00", "task_id": "demo-add-double-coverage", "from": "REVIEWING", "to": "INTEGRATING"}
+AC-07 {"phase": "event", "observed_at": "2026-12-10T13:38:05.493951+00:00", "sequence": 31, "event_type": "integration.completed", "event_at": "2026-12-10T13:38:05.417019+00:00", "task_id": "demo-add-double-coverage"}
+AC-07 {"phase": "event", "observed_at": "2026-12-10T13:38:05.493968+00:00", "sequence": 32, "event_type": "task.state.changed", "event_at": "2026-12-10T13:38:05.418293+00:00", "task_id": "demo-add-double-coverage", "from": "INTEGRATING", "to": "SUCCEEDED"}
+AC-07 {"phase": "event", "observed_at": "2026-12-10T13:38:05.494008+00:00", "sequence": 33, "event_type": "run.checkpointed", "event_at": "2026-12-10T13:38:05.484793+00:00", "task_id": null, "reason": "task_complete"}
+.
+1 passed in 33.16s
+pytest exit=0, tee exit=0
+2026-12-10T13:38:05Z
