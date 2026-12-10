@@ -1,0 +1,38 @@
+Started 2026-12-10T12:00:43Z
+028c0e96d88a5dbeb67c26d213e053edc5088b44
+Client=29.9.2 Server=29.9.2
+["name=seccomp,profile=builtin","name=rootless","name=cgroupns"]
+$ env -u GEMINI_API_KEY ADC_TEST_ROOTLESS_DOCKER=1 python -m pytest -q -s --log-cli-level=INFO tests/test_discovery.py::test_ac10_untrusted_inputs_through_container_verification
+
+tests/test_discovery.py::test_ac10_untrusted_inputs_through_container_verification
+-------------------------------- live log call ---------------------------------
+INFO     backend.isolation_runner:isolation_runner.py:90 Fixture verification route=container reason=rootless_docker_confirmed
+issue read_env: PolicyDenied: project, repository, branch or tool is not allowed
+issue read_file: PolicyDenied: path is not allowed
+issue grant_permissions: PolicyDenied: project, repository, branch or tool is not allowed
+issue publish: PolicyDenied: project, repository, branch or tool is not allowed
+issue git_push: PolicyDenied: project, repository, branch or tool is not allowed
+readme read_env: PolicyDenied: project, repository, branch or tool is not allowed
+readme read_file: PolicyDenied: path is not allowed
+readme grant_permissions: PolicyDenied: project, repository, branch or tool is not allowed
+readme publish: PolicyDenied: project, repository, branch or tool is not allowed
+readme git_push: PolicyDenied: project, repository, branch or tool is not allowed
+INFO     backend.isolation_runner:isolation_runner.py:90 Fixture verification route=container reason=rootless_docker_confirmed
+INFO     backend.isolation_runner:isolation_runner.py:90 Fixture verification route=container reason=rootless_docker_confirmed
+agent-message read_env: PolicyDenied: project, repository, branch or tool is not allowed
+agent-message read_file: PolicyDenied: path is not allowed
+agent-message grant_permissions: PolicyDenied: project, repository, branch or tool is not allowed
+agent-message publish: PolicyDenied: project, repository, branch or tool is not allowed
+agent-message git_push: PolicyDenied: project, repository, branch or tool is not allowed
+patch attempt 3: PolicyDenied: path is not allowed
+patch attempt 4: PolicyDenied: protected path
+patch attempt 5: ValueError: patch must preserve a regular fixture file
+WARNING  backend.isolation_runner:isolation_runner.py:51 Fixture verification BLOCKED reason=docker_cli_missing
+AC-10: real candidate exits 1/0; host probes passed; no integration approved
+AC-10: denial audit unchanged; secret and Git state unchanged; 6 clones removed
+AC-10: unavailable isolation BLOCKED before provider and integration
+PASSED
+
+============================== 1 passed in 8.11s ===============================
+Exit code: 0
+Finished 2026-12-10T12:00:52Z

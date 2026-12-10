@@ -1,0 +1,19 @@
+Started 2026-12-10T12:00:43Z
+028c0e96d88a5dbeb67c26d213e053edc5088b44
+$ env -u GEMINI_API_KEY python -m pytest -q
+........................................s............................... [ 15%]
+........................................................................ [ 30%]
+........................................................................ [ 45%]
+........................................................................ [ 60%]
+........................................................................ [ 75%]
+........................................................................ [ 90%]
+................................................                         [100%]
+=============================== warnings summary ===============================
+../.aidevcolony-venv/lib/python3.12/site-packages/fastapi/testclient.py:1
+  /workspace/.aidevcolony-venv/lib/python3.12/site-packages/fastapi/testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+    from starlette.testclient import TestClient as TestClient  # noqa
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+479 passed, 1 skipped, 1 warning in 30.55s
+Exit code: 0
+Finished 2026-12-10T12:01:14Z
