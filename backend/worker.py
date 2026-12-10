@@ -1,5 +1,6 @@
 """Resident demo scheduler and its lease-scoped, trusted child entry point."""
 
+import ctypes
 import fcntl
 import json
 import os
@@ -16,7 +17,7 @@ from uuid import uuid4
 
 from pydantic import JsonValue
 
-from backend.coordinator import Coordinator, Lease, StaleLease
+from backend.coordinator import Coordinator, Lease, ReclaimReason, StaleLease
 from backend.demo import IMPLEMENTER, REVIEWER, is_seeded_task, read_fixture, record
 from backend.event_store import EventStore
 from backend.events import Event, EventType
@@ -30,6 +31,26 @@ from backend.tick import LoopState, reduce_tick, run_mock_attempt
 DEFAULT_WORKER_DB = Path.home() / ".local/state/ai-dev-colony/state.sqlite3"
 DEMO_DELAY_ENV = "ADC_WORKER_DEMO_DELAY_SECONDS"
 _POLL_SECONDS = 0.2
+DEFAULT_STATE_POLL_SECONDS = 1.0
+DEFAULT_TERM_GRACE_SECONDS = 10.0
+DEFAULT_PAUSE_DRAIN_SECONDS = 60.0
+_PR_SET_CHILD_SUBREAPER = 36
+# These events commit in the same transaction as project_command's state change.
+# Reading them in order also catches stop followed by resume between polls.
+_OPERATOR_EVENTS = """
+    FROM events WHERE project_id = ? AND source = 'local_operator'
+      AND type IN ('system.paused', 'system.resumed')
+"""
+
+
+def _enable_child_subreaper() -> None:
+    # On Linux, orphaned members of an owned group are reparented here so
+    # the worker can waitpid them even when the group leader exits first.
+    if sys.platform == "linux":
+        libc = ctypes.CDLL(None, use_errno=True)
+        if libc.prctl(_PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) != 0:
+            error = ctypes.get_errno()
+            raise OSError(error, os.strerror(error))
 
 
 class WorkerAlreadyRunning(RuntimeError):
@@ -121,6 +142,25 @@ class OwnedChild:
     attempt: int
     phases: list[LoopState]
 
+    def signal_group(self, sig: int) -> bool:
+        try:
+            os.killpg(self.process_group, sig)
+        except ProcessLookupError:
+            return False
+        return True
+
+    def group_reaped(self) -> bool:
+        if self.process.poll() is None:
+            return False
+        # Popen has waited for the leader. Only now reap adopted descendants
+        # from this group, without consuming another Popen's exit status.
+        try:
+            while os.waitpid(-self.process_group, os.WNOHANG)[0]:
+                pass
+        except ChildProcessError:
+            pass
+        return not self.signal_group(0)
+
 
 class Worker:
     def __init__(
@@ -136,6 +176,54 @@ class Worker:
         self.coordinator = Coordinator(store, project_id, mode=policy.mode)
         self.control = ExecutionControl(store, project_id, policy)
         self.children: dict[int, OwnedChild] = {}
+        self.command_cursor = 0
+        self.resume_required = False
+
+    def _event_cursor(self, db: sqlite3.Connection) -> int:
+        return db.execute(
+            "SELECT COALESCE(MAX(sequence), 0) FROM events WHERE project_id = ?", (self.project_id,),
+        ).fetchone()[0]
+
+    def initialize_admission(self) -> None:
+        with self.store._transaction() as db:
+            row = db.execute(
+                f"SELECT type {_OPERATOR_EVENTS} ORDER BY sequence DESC LIMIT 1",
+                (self.project_id,),
+            ).fetchone()
+            self.command_cursor = self._event_cursor(db)
+            self.resume_required = (
+                self.coordinator._organization_state(db) != OrganizationState.RUNNING
+                or (row is not None and row["type"] == EventType.SYSTEM_PAUSED)
+            )
+
+    def poll_organization(self) -> tuple[OrganizationState, bool, bool]:
+        with self.store._transaction() as db:
+            state = self.coordinator._organization_state(db)
+            commands = db.execute(
+                f"SELECT type, payload {_OPERATOR_EVENTS} AND sequence > ? ORDER BY sequence",
+                (self.project_id, self.command_cursor),
+            ).fetchall()
+            self.command_cursor = self._event_cursor(db)
+        stop_seen = pause_seen = False
+        for row in commands:
+            self.resume_required = row["type"] == EventType.SYSTEM_PAUSED
+            if self.resume_required:
+                command = json.loads(row["payload"])["command"]
+                stop_seen |= command == "stop"
+                pause_seen |= command == "pause"
+        if state != OrganizationState.RUNNING:
+            self.resume_required = True
+        return state, stop_seen, pause_seen
+
+    def _can_admit(self, db: sqlite3.Connection) -> bool:
+        return (
+            not self.resume_required
+            and self.coordinator._organization_state(db) == OrganizationState.RUNNING
+            and db.execute(
+                f"SELECT 1 {_OPERATOR_EVENTS} AND sequence > ? LIMIT 1",
+                (self.project_id, self.command_cursor),
+            ).fetchone() is None
+        )
 
     def _claim(self, task_id: str, state: TaskState, reservation: Reservation, attempt: int) -> Lease:
         key = f"worker:{reservation.reservation_id}:{attempt}"
@@ -216,7 +304,7 @@ class Worker:
         return True
 
     def _candidate(self, db: sqlite3.Connection) -> sqlite3.Row | None:
-        if self.coordinator._organization_state(db) != OrganizationState.RUNNING:
+        if not self._can_admit(db):
             return None
         candidate = self.coordinator._next_candidate(
             db, (TaskState.PROPOSED, TaskState.READY, TaskState.RETRY_WAIT),
@@ -228,26 +316,36 @@ class Worker:
     def _retry(self, child: OwnedChild, feedback: dict[str, JsonValue]) -> bool:
         attempt = child.attempt + 1
         try:
-            with self.store._atomic_write():
+            with self.store._atomic_write() as db:
+                if not self._can_admit(db):
+                    return False
                 lease = self._claim(child.lease.task_id, TaskState.RETRY_WAIT, child.reservation, attempt)
         except (BudgetExceeded, ExecutionStopped):
             return False
         self._start(lease, child.reservation, child.cycle_id, attempt, feedback, child.phases)
         return True
 
-    def reap(self, *, draining: bool) -> bool:
+    def reap(self, *, draining: bool, term_grace: float) -> bool:
         failed = False
         for pid, child in list(self.children.items()):
             if child.process.poll() is None:
+                continue
+            if not child.group_reaped():
+                self.reclaim("child_group_remaining", term_grace, (child,))
                 continue
             del self.children[pid]
             output, _ = child.process.communicate()
             reservation_id = child.reservation.reservation_id
             if child.process.returncode != 0:
-                self._retry_wait(child.lease)
-                self.control.release(reservation_id)
-                self._checkpoint(child, "child_error", processed=0)
-                failed = True
+                with self.store._transaction() as db:
+                    admission_closed = not self._can_admit(db)
+                if draining or admission_closed:
+                    self._reconcile(child, "child_interrupted")
+                else:
+                    self._retry_wait(child.lease)
+                    self.control.release(reservation_id)
+                    self._checkpoint(child, "child_error", processed=0)
+                    failed = True
                 continue
             # The child writes its result after any diagnostic output.
             result = json.loads(output.rstrip().rpartition("\n")[2])
@@ -264,12 +362,44 @@ class Worker:
                              processed=int(feedback is None))
         return failed
 
-    def _checkpoint(self, child: OwnedChild, reason: str, *, processed: int) -> None:
+    def reclaim(
+        self, reason: ReclaimReason, term_grace: float, children: tuple[OwnedChild, ...] | None = None,
+    ) -> None:
+        owned = tuple(self.children.values()) if children is None else children
+        pending = [child for child in owned if not child.group_reaped()]
+        for child in pending:
+            child.signal_group(signal.SIGTERM)
+        deadline = monotonic() + term_grace
+        while pending and monotonic() < deadline:
+            pending = [child for child in pending if not child.group_reaped()]
+            if pending:
+                sleep(min(_POLL_SECONDS, max(0, deadline - monotonic())))
+        for child in pending:
+            if not child.group_reaped() and child.signal_group(signal.SIGKILL):
+                print(f"worker: escalated owned process group {child.process_group} to SIGKILL", file=sys.stderr)
+        while pending:
+            pending = [child for child in pending if not child.group_reaped()]
+            if pending:
+                sleep(_POLL_SECONDS)
+        for child in owned:
+            if child.process.stdout is not None:
+                child.process.stdout.close()
+            self._reconcile(child, reason)
+            del self.children[child.process.pid]
+
+    def _reconcile(self, child: OwnedChild, reason: ReclaimReason) -> None:
+        with self.store._atomic_write():
+            recovered = self.coordinator.reconcile_reclaimed_child(
+                child.lease, self.control, child.reservation.reservation_id, reason,
+            )
+            self._checkpoint(child, reason, processed=0, recovered=int(recovered))
+
+    def _checkpoint(self, child: OwnedChild, reason: str, *, processed: int, recovered: int = 0) -> None:
         with self.store._atomic_write():
             record(
                 self.store, self.project_id, EventType.RUN_CHECKPOINTED,
                 {"state": child.phases[-1], "reason": reason, "processed": processed,
-                 "recovered": 0, "simulation": True, "phases": child.phases},
+                 "recovered": recovered, "simulation": True, "phases": child.phases},
                 source="worker", correlation_id=child.cycle_id, run_id=child.reservation.reservation_id,
             )
             self.store.checkpoint(self.project_id)
@@ -288,10 +418,16 @@ class Worker:
                 self.control.release(row["reservation_id"])
 
 
-def run_worker(db_path: Path, project_id: str, agent_id: str, policy: PolicyConfig, policy_path: Path) -> None:
+def run_worker(
+    db_path: Path, project_id: str, agent_id: str, policy: PolicyConfig, policy_path: Path,
+    *, state_poll: float = DEFAULT_STATE_POLL_SECONDS, term_grace: float = DEFAULT_TERM_GRACE_SECONDS,
+    pause_drain: float = DEFAULT_PAUSE_DRAIN_SECONDS,
+) -> None:
     if policy.mode != DEMO_MODE:
         raise PolicyDenied("worker requires demo mode")
     _demo_delay()
+    if not all(isfinite(value) and value >= 0 for value in (state_poll, term_grace, pause_drain)) or not state_poll:
+        raise ValueError("worker intervals must be finite and nonnegative, with a positive state poll interval")
     db_path = db_path.resolve(strict=True)
     if not db_path.is_file():
         raise FileNotFoundError
@@ -310,32 +446,50 @@ def run_worker(db_path: Path, project_id: str, agent_id: str, policy: PolicyConf
         worker = None
         failed = False
         try:
+            _enable_child_subreaper()
             worker = Worker(EventStore(db_path, reduce_tick), project_id, agent_id, policy,
                             policy_path.resolve(), lock.fileno())
             worker.recover_orphaned_reservations()
-            next_recovery = 0.0
+            worker.initialize_admission()
+            next_recovery = next_state_poll = 0.0
+            drain_deadline = None
             while not stopping:
-                if worker.reap(draining=False):
+                now = monotonic()
+                if now >= next_state_poll:
+                    state, stop_seen, pause_seen = worker.poll_organization()
+                    next_state_poll = now + state_poll
+                    if stop_seen or state in (OrganizationState.STOPPING, OrganizationState.STOPPED):
+                        worker.reclaim("project_stop", term_grace)
+                        drain_deadline = None
+                    elif pause_seen or state in (OrganizationState.PAUSING, OrganizationState.PAUSED):
+                        if drain_deadline is None and worker.children:
+                            drain_deadline = now + pause_drain
+
+                if drain_deadline is not None and monotonic() >= drain_deadline:
+                    worker.reclaim("pause_timeout", term_grace)
+                    drain_deadline = None
+
+                draining = worker.resume_required or drain_deadline is not None or stopping
+                if worker.reap(draining=draining, term_grace=term_grace):
                     failed = True
                     break
-                if not worker.children and monotonic() >= next_recovery:
-                    worker.coordinator.recover_expired()
-                    next_recovery = monotonic() + 1
-                cycle_id = f"worker:{uuid4()}"
-                slots = policy.max_concurrent_runs - len(worker.children)
-                for _ in range(min(slots, policy.max_tasks_per_tick)):
-                    if stopping or not worker.admit(cycle_id):
-                        break
-                sleep(_POLL_SECONDS)
+                if not worker.children:
+                    drain_deadline = None
+                if not draining and not stopping:
+                    if not worker.children and monotonic() >= next_recovery:
+                        worker.coordinator.recover_expired()
+                        next_recovery = monotonic() + 1
+                    cycle_id = f"worker:{uuid4()}"
+                    slots = policy.max_concurrent_runs - len(worker.children)
+                    for _ in range(min(slots, policy.max_tasks_per_tick)):
+                        if stopping or not worker.admit(cycle_id):
+                            break
+                if not stopping:
+                    sleep(min(_POLL_SECONDS, state_poll))
         finally:
             try:
-                # Graceful shutdown drains admitted attempts. Project-command
-                # process-group signalling belongs to the next P8 issue.
                 if worker is not None:
-                    while worker.children:
-                        failed = worker.reap(draining=True) or failed
-                        if worker.children:
-                            sleep(_POLL_SECONDS)
+                    worker.reclaim("worker_shutdown", term_grace)
             finally:
                 for sig, handler in previous.items():
                     signal.signal(sig, handler)

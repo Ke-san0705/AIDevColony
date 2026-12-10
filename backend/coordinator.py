@@ -13,7 +13,7 @@ from pydantic import JsonValue, TypeAdapter
 
 from backend.event_store import EventStore
 from backend.events import Event, EventDraft, EventMode, EventType, NonBlank
-from backend.execution_control import ExecutionStopped
+from backend.execution_control import ExecutionControl, ExecutionStopped
 from backend.state_machine import (
     LEASED_TASK_STATES,
     InvalidTransition,
@@ -43,6 +43,9 @@ class Lease:
 
 
 _LEASE = TypeAdapter(Lease)
+
+
+ReclaimReason = Literal["project_stop", "pause_timeout", "worker_shutdown", "child_group_remaining", "child_interrupted"]
 
 
 class Coordinator:
@@ -391,6 +394,33 @@ class Coordinator:
             idempotency_key, ["task", task_id, target, agent_id, fencing_token], transition,
             requires_running=target == TaskState.RUNNING,
         ))
+
+    def reconcile_reclaimed_child(
+        self, lease: Lease, control: ExecutionControl, reservation_id: str, reason: ReclaimReason,
+    ) -> bool:
+        """Trusted parent only, after the owned process group has exited and been reaped."""
+        with self._store._atomic_write() as db:
+            row = db.execute(
+                "SELECT state, lease FROM tasks WHERE project_id = ? AND task_id = ?",
+                (self._project_id, lease.task_id),
+            ).fetchone()
+            recovered = (
+                row is not None and row["lease"] is not None
+                and _LEASE.validate_json(row["lease"]) == lease
+            )
+            now = self._now()
+            if recovered:
+                # A stopped owner may have run past its deadline. Match the exact
+                # lease even after expiry and leave any replacement lease intact.
+                self._set_task_state(db, lease.task_id, TaskState(row["state"]),
+                                     TaskState.RETRY_WAIT, now, agent_id=lease.agent_id)
+            self._event(
+                db, now, EventType.DECISION_MADE,
+                {"decision": "child_reclaimed", "reason": reason, "recovered": recovered},
+                task_id=lease.task_id, agent_id=lease.agent_id,
+            )
+            control.release(reservation_id)
+            return recovered
 
     def recover_expired(self) -> list[str]:
         """Release expired leases, including after reopening the database."""
