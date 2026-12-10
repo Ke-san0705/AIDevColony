@@ -394,3 +394,122 @@ def test_second_worker_cannot_open_the_same_database(tmp_path):
         assert second.returncode == 1
         assert json.loads(second.stdout)["error"] == "WorkerAlreadyRunning"
         wait_for(lambda: task_state(store, COVERAGE_TASK) == "SUCCEEDED")
+
+
+def state_git(repository, *args):
+    return subprocess.check_output(["git", "-C", str(repository), *args], timeout=10).decode().strip()
+
+
+@pytest.fixture
+def worker_state_remote(tmp_path, monkeypatch):
+    for role in ("AUTHOR", "COMMITTER"):
+        monkeypatch.setenv(f"GIT_{role}_NAME", "ADC Test")
+        monkeypatch.setenv(f"GIT_{role}_EMAIL", "adc@example.invalid")
+    remote = tmp_path / "worker-remote.git"
+    state_git(tmp_path, "init", "--bare", str(remote))
+    return remote
+
+
+def restore_state(remote, path):
+    return subprocess.run(
+        [sys.executable, "-m", "backend", "restore-state", "--db", str(path), "--state-remote", str(remote)],
+        capture_output=True, text=True, timeout=10,
+    )
+
+
+def test_worker_publishes_throttled_checkpoints_and_restores(tmp_path, worker_state_remote):
+    remote = worker_state_remote
+    ref = "refs/heads/adc-state"
+    store = seeded_store(tmp_path, "coverage")
+    coordinator = Coordinator(store, PROJECT)
+    coordinator.project_command("stop", idempotency_key="test:initial-stop")
+    command = worker_command(store.path) + [
+        "--state-remote", str(remote), "--state-tip", "absent", "--state-sync-seconds", "2",
+    ]
+    tip_path = store.path.with_name(f"{store.path.name}.adc-state-tip")
+
+    def tip():
+        if tip_path.is_file():
+            value = tip_path.read_text().strip()
+            return value if value != "absent" else None
+        return None
+
+    with running_worker(command, delay=0) as parent:
+        initial = wait_for(tip)
+        assert state_git(remote, "rev-parse", ref) == initial
+        coordinator.project_command("resume", idempotency_key="test:resume")
+        checkpoint = wait_for(lambda: next((
+            e for e in store.read(PROJECT) if e.type == EventType.RUN_CHECKPOINTED
+            and e.payload.get("reason") == "task_complete"
+        ), None))
+        assert tip() == initial
+        complete = wait_for(lambda: tip() if tip() != initial else None)
+        assert parent.poll() is None
+        assert state_git(remote, "rev-parse", f"{complete}^") == initial
+
+        stopped = coordinator.project_command("stop", idempotency_key="test:stop")
+        final = wait_for(lambda: tip() if tip() != complete else None)
+        assert state_git(remote, "rev-parse", f"{final}^") == complete
+
+    restored_path = tmp_path / "restored" / "state.sqlite3"
+    result = restore_state(remote, restored_path)
+    assert result.returncode == 0, result.stdout
+    assert json.loads(result.stdout) == {"state_tip": final}
+    restored = EventStore(restored_path, reduce_tick, read_only=True)
+    assert restored.read(PROJECT) == store.read(PROJECT)
+    assert restored.rebuild(PROJECT) == restored.rebuild(PROJECT, from_checkpoint=False)
+    assert restored.rebuild(PROJECT).sequence == stopped.sequence > checkpoint.sequence
+    assert task_state(restored, COVERAGE_TASK) == "SUCCEEDED"
+    assert state_git(remote, "ls-tree", "--name-only", ref) == "state.sqlite3"
+    assert restore_state(remote, restored_path).returncode == 1
+    assert restored.read(PROJECT)[-1] == stopped
+
+
+def test_worker_push_race_records_degraded_and_closes_admission(tmp_path, worker_state_remote, monkeypatch):
+    from backend.state_sync import STATE_REF, synced_database
+
+    remote = worker_state_remote
+    store = seeded_store(tmp_path, "coverage")
+    with synced_database(str(remote), store.path):
+        pass
+    base = state_git(remote, "rev-parse", STATE_REF)
+    winner = state_git(remote, "commit-tree", f"{base}^{{tree}}", "-p", base, "-m", "Unexpected writer")
+    hooks = tmp_path / "hooks"
+    hooks.mkdir()
+    hook = hooks / "pre-push"
+    # Git has read the remote ref by this point. Move it just before the
+    # negotiated update so receive-pack rejects the old expected tip.
+    hook.write_text(
+        '#!/bin/sh\n'
+        'git --git-dir="$TEST_ADC_REMOTE" update-ref refs/heads/adc-state "$TEST_ADC_WINNER" "$TEST_ADC_BASE"\n'
+    )
+    hook.chmod(0o700)
+    count = int(os.environ.get("GIT_CONFIG_COUNT", "0"))
+    monkeypatch.setenv("GIT_CONFIG_COUNT", str(count + 1))
+    monkeypatch.setenv(f"GIT_CONFIG_KEY_{count}", "core.hooksPath")
+    monkeypatch.setenv(f"GIT_CONFIG_VALUE_{count}", str(hooks))
+    monkeypatch.setenv("TEST_ADC_REMOTE", str(remote))
+    monkeypatch.setenv("TEST_ADC_WINNER", winner)
+    monkeypatch.setenv("TEST_ADC_BASE", base)
+
+    command = worker_command(store.path) + [
+        "--state-remote", str(remote), "--state-tip", base, "--state-sync-seconds", "0",
+    ]
+    result = subprocess.run(command, capture_output=True, text=True, timeout=10)
+    assert result.returncode == 1
+    assert json.loads(result.stdout)["error"] == "StateConflict"
+    assert state_git(remote, "rev-parse", STATE_REF) == winner
+    with store._transaction() as db:
+        assert db.execute("SELECT state FROM projects WHERE project_id = ?", (PROJECT,)).fetchone()[0] == "DEGRADED"
+    events = store.read(PROJECT)
+    assert events[-1].type == EventType.SYSTEM_DEGRADED
+    assert events[-1].payload == {"from": "RUNNING", "to": "DEGRADED", "reason": "state_sync_conflict"}
+    assert all(event.type != EventType.TASK_CLAIMED for event in events)
+
+    # A restart uses the last acknowledged tip, detects the same conflict
+    # before admission, and preserves the original audit event.
+    retry = subprocess.run(command[:-4], capture_output=True, text=True, timeout=10)
+    assert retry.returncode == 1
+    assert json.loads(retry.stdout)["error"] == "StateConflict"
+    assert store.read(PROJECT) == events
+    assert state_git(remote, "rev-parse", STATE_REF) == winner

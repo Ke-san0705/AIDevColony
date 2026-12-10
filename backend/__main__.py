@@ -15,11 +15,12 @@ from backend.event_store import EventStore
 from backend.live import LIVE_MODE, run_live_sessions
 from backend.mock_adapter import DEMO_MODE, DEMO_TASKS
 from backend.policy import DEFAULT_POLICY_PATH, load_policy
-from backend.state_sync import synced_database
+from backend.state_sync import restore_database, synced_database
 from backend.tick import reduce_tick, tick
 from backend.worker import (
     DEFAULT_PAUSE_DRAIN_SECONDS,
     DEFAULT_STATE_POLL_SECONDS,
+    DEFAULT_STATE_SYNC_SECONDS,
     DEFAULT_TERM_GRACE_SECONDS,
     DEFAULT_WORKER_DB,
     run_worker,
@@ -53,6 +54,15 @@ def main() -> int:
         "--pause-drain-seconds", type=float, default=DEFAULT_PAUSE_DRAIN_SECONDS,
         help="time for admitted work to finish on pause (default: %(default)s)",
     )
+    worker.add_argument("--state-remote", help="Git repository URL or path for adc-state")
+    worker.add_argument("--state-tip", help="initial full adc-state SHA, or 'absent' for a new branch")
+    worker.add_argument(
+        "--state-sync-seconds", type=float, default=DEFAULT_STATE_SYNC_SECONDS,
+        help="minimum interval between publish attempts (default: %(default)s)",
+    )
+    restore = commands.add_parser("restore-state", help="restore adc-state to a fresh worker database")
+    restore.add_argument("--db", type=Path, default=DEFAULT_WORKER_DB)
+    restore.add_argument("--state-remote", required=True)
     child = commands.add_parser("worker-task")
     child.add_argument("--db", type=Path, required=True)
     child.add_argument("--project", required=True)
@@ -77,6 +87,8 @@ def main() -> int:
     args = parser.parse_args()
     if args.command == "tick" and args.db is None and args.state_remote is None:
         run.error("--db is required unless --state-remote is set")
+    if args.command == "worker" and args.state_tip is not None and args.state_remote is None:
+        worker.error("--state-tip requires --state-remote")
     if args.command == "serve":
         if not 1 <= args.port <= 65535:
             serve.error("--port must be between 1 and 65535")
@@ -94,12 +106,16 @@ def main() -> int:
         remote = args.state_remote if args.command == "tick" else None
         if args.command == "tick" and remote is None and not args.db.is_file():
             raise FileNotFoundError
+        if args.command == "restore-state":
+            print(json.dumps({"state_tip": restore_database(args.state_remote, args.db)}))
+            return 0
         policy = load_policy(args.policy)
         if args.command == "worker":
             run_worker(
                 args.db, args.project, args.agent, policy, args.policy,
                 state_poll=args.state_poll_seconds, term_grace=args.term_grace_seconds,
-                pause_drain=args.pause_drain_seconds,
+                pause_drain=args.pause_drain_seconds, state_remote=args.state_remote,
+                state_tip=args.state_tip, state_sync_interval=args.state_sync_seconds,
             )
             return 0
         database = synced_database(remote, args.db) if remote is not None else nullcontext(args.db)
