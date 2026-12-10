@@ -7,6 +7,7 @@ import sqlite3
 import subprocess
 import sys
 from contextlib import contextmanager
+from datetime import UTC, datetime
 from time import monotonic, sleep
 
 import pytest
@@ -21,8 +22,8 @@ from backend.tick import reduce_tick
 from backend.worker import DEMO_DELAY_ENV
 
 
-def wait_for(predicate):
-    deadline = monotonic() + 10
+def wait_for(predicate, *, timeout=10):
+    deadline = monotonic() + timeout
     while monotonic() < deadline:
         if result := predicate():
             return result
@@ -190,6 +191,112 @@ def test_stop_reaps_owned_child_and_requires_explicit_resume(tmp_path):
         claims = [e for e in store.read(PROJECT) if e.type == EventType.TASK_CLAIMED and e.task_id == COVERAGE_TASK]
         assert len(claims) == 2
         assert claims[0].sequence < stopped.sequence < resumed.sequence < claims[1].sequence
+
+
+def ac07_observation(phase, **fields):
+    # Emit only allowlisted observations. The worker command line includes lease data.
+    print("AC-07 " + json.dumps({
+        "phase": phase, "observed_at": datetime.now(UTC).isoformat(), **fields,
+    }), flush=True)
+
+
+def test_ac07_demo_worker_stop_reclaim_resume(tmp_path, monkeypatch):
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    demo_delay = 30
+    term_grace = 3
+    stopped_window = 1
+    ac07_observation("start", mode="demo", adapter="mock", demo_delay_seconds=demo_delay,
+                     term_grace_seconds=term_grace, state_poll_seconds=0.05)
+    store = seeded_store(tmp_path, "coverage")
+    coordinator = Coordinator(EventStore(store.path, reduce_tick), PROJECT)
+    with running_worker(worker_command(store.path, grace=term_grace), delay=demo_delay) as parent:
+        child_pid = running_task(store, parent)
+        assert os.getpgid(child_pid) == child_pid
+        assert task_state(store, COVERAGE_TASK) == "RUNNING"
+        ac07_observation("running", worker_pid=parent.pid, child_pid=child_pid,
+                         pgid=child_pid, task_id=COVERAGE_TASK, state="RUNNING")
+
+        stop_started = monotonic()
+        ac07_observation("stop_requested")
+        stopped = coordinator.project_command("stop", idempotency_key="ac07-stop")
+        assert stopped.type == EventType.SYSTEM_PAUSED
+        assert stopped.payload["command"] == "stop"
+        assert stopped.payload["to"] == "STOPPED"
+        ac07_observation("stop_committed", sequence=stopped.sequence,
+                         event_at=stopped.timestamp.isoformat(), **stopped.payload)
+
+        wait_for(lambda: group_gone(child_pid), timeout=term_grace)
+        elapsed = monotonic() - stop_started
+        assert elapsed <= term_grace
+        with pytest.raises(ProcessLookupError):
+            os.kill(child_pid, 0)
+        assert worker_group(parent.pid) is None
+        assert parent.poll() is None
+        ac07_observation("child_reaped", child_pid=child_pid, pgid=child_pid,
+                         pid_absent=True, group_absent=True, worker_has_no_task_child=True,
+                         elapsed_since_stop_seconds=elapsed)
+
+        checkpoint = assert_reconciled(store, "project_stop")
+        assert stopped.sequence < checkpoint.sequence
+        ac07_observation("reconciled", state="RETRY_WAIT", lease_present=False,
+                         assignee_present=False, reservation_active=False,
+                         checkpoint_sequence=checkpoint.sequence,
+                         checkpoint_event_at=checkpoint.timestamp.isoformat())
+
+        window_started = monotonic()
+        sleep(stopped_window)
+        with store._transaction() as db:
+            state = db.execute("SELECT state FROM projects WHERE project_id = ?", (PROJECT,)).fetchone()[0]
+        assert state == "STOPPED"
+        assert task_state(store, COVERAGE_TASK) == "RETRY_WAIT"
+        assert parent.poll() is None
+        assert worker_group(parent.pid) is None
+        assert group_gone(child_pid)
+        assert not any(e.type == EventType.TASK_CLAIMED
+                       for e in store.read(PROJECT, after=stopped.sequence))
+        ac07_observation("held_stopped", state=state, new_claims=0,
+                         window_seconds=monotonic() - window_started)
+
+        ac07_observation("resume_requested")
+        resumed = coordinator.project_command("resume", idempotency_key="ac07-resume")
+        assert resumed.type == EventType.SYSTEM_RESUMED
+        assert resumed.payload == {"command": "resume", "from": "STOPPED", "to": "RUNNING"}
+        ac07_observation("resume_committed", sequence=resumed.sequence,
+                         event_at=resumed.timestamp.isoformat(), **resumed.payload)
+        retry_pid, retry_pgid = wait_for(lambda: worker_group(parent.pid))
+        assert retry_pid == retry_pgid
+        ac07_observation("retry_child", worker_pid=parent.pid, child_pid=retry_pid, pgid=retry_pgid)
+        completed = wait_for(lambda: next((
+            e for e in store.read(PROJECT, after=resumed.sequence)
+            if e.type == EventType.RUN_CHECKPOINTED and e.payload.get("reason") == "task_complete"
+        ), None), timeout=demo_delay + 10)
+        assert task_state(store, COVERAGE_TASK) == "SUCCEEDED"
+        assert group_gone(retry_pgid)
+        assert parent.poll() is None
+
+        events = store.read(PROJECT)
+        assert all(e.schema_version == 1 and e.mode == "demo" for e in events)
+        claims = [e for e in events if e.type == EventType.TASK_CLAIMED]
+        assert [e.task_id for e in claims] == [COVERAGE_TASK, COVERAGE_TASK]
+        first, retry = claims
+        assert first.sequence < stopped.sequence < checkpoint.sequence < resumed.sequence
+        transitions = {
+            (e.payload["from"], e.payload["to"]): e.sequence for e in events
+            if e.type == EventType.TASK_STATE_CHANGED and e.task_id == COVERAGE_TASK
+        }
+        assert first.sequence < next(
+            e.sequence for e in events if e.type == EventType.TASK_STATE_CHANGED
+            and e.task_id == COVERAGE_TASK and e.payload["to"] == "RUNNING"
+        ) < stopped.sequence
+        assert stopped.sequence < transitions["RUNNING", "RETRY_WAIT"] < checkpoint.sequence
+        assert resumed.sequence < retry.sequence < transitions["INTEGRATING", "SUCCEEDED"] < completed.sequence
+        ac07_observation("completed", state="SUCCEEDED", claims_after_resume=1,
+                         retry_group_absent=True, checkpoint_sequence=completed.sequence)
+        for event in events:
+            details = {key: event.payload[key] for key in ("from", "to", "command", "reason")
+                       if key in event.payload}
+            ac07_observation("event", sequence=event.sequence, event_type=event.type,
+                             event_at=event.timestamp.isoformat(), task_id=event.task_id, **details)
 
 
 def test_stop_and_resume_between_polls_still_reaps_owned_child(tmp_path):
