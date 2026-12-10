@@ -1,0 +1,27 @@
+[Unit]
+Description=AI Dev Colony resident demo worker
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=120s
+StartLimitBurst=3
+
+[Service]
+Type=exec
+# Replace the account and absolute paths with those on the monitoring VM.
+User=adc
+WorkingDirectory=/home/adc/AIDevColony
+Environment=GIT_TERMINAL_PROMPT=0
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/home/adc/AIDevColony/.venv/bin/python -m backend worker --db /home/adc/.local/state/ai-dev-colony/state.sqlite3 --project local-demo --agent demo-implementer --policy /home/adc/AIDevColony/backend/policy.toml --state-remote https://github.com/Ke-san0705/AIDevColony.git --term-grace-seconds 10
+Restart=on-failure
+RestartSec=10s
+# Allow time for worker-side TERM, wait/reap and SQLite reconciliation.
+# Leave headroom for in-flight state sync when the worker is idle.
+TimeoutStopSec=300s
+KillMode=control-group
+StandardOutput=journal
+StandardError=journal
+UMask=0077
+
+[Install]
+WantedBy=default.target
