@@ -17,7 +17,14 @@ from backend.mock_adapter import DEMO_MODE, DEMO_TASKS
 from backend.policy import DEFAULT_POLICY_PATH, load_policy
 from backend.state_sync import synced_database
 from backend.tick import reduce_tick, tick
-from backend.worker import DEFAULT_WORKER_DB, run_worker, run_worker_task
+from backend.worker import (
+    DEFAULT_PAUSE_DRAIN_SECONDS,
+    DEFAULT_STATE_POLL_SECONDS,
+    DEFAULT_TERM_GRACE_SECONDS,
+    DEFAULT_WORKER_DB,
+    run_worker,
+    run_worker_task,
+)
 
 
 def main() -> int:
@@ -34,6 +41,18 @@ def main() -> int:
     worker.add_argument("--project", default=PROJECT)
     worker.add_argument("--agent", default=IMPLEMENTER)
     worker.add_argument("--policy", type=Path, default=DEFAULT_POLICY_PATH)
+    worker.add_argument(
+        "--state-poll-seconds", type=float, default=DEFAULT_STATE_POLL_SECONDS,
+        help="interval for checking organization state (default: %(default)s)",
+    )
+    worker.add_argument(
+        "--term-grace-seconds", type=float, default=DEFAULT_TERM_GRACE_SECONDS,
+        help="grace period after SIGTERM before SIGKILL (default: %(default)s)",
+    )
+    worker.add_argument(
+        "--pause-drain-seconds", type=float, default=DEFAULT_PAUSE_DRAIN_SECONDS,
+        help="time for admitted work to finish on pause (default: %(default)s)",
+    )
     child = commands.add_parser("worker-task")
     child.add_argument("--db", type=Path, required=True)
     child.add_argument("--project", required=True)
@@ -77,7 +96,11 @@ def main() -> int:
             raise FileNotFoundError
         policy = load_policy(args.policy)
         if args.command == "worker":
-            run_worker(args.db, args.project, args.agent, policy, args.policy)
+            run_worker(
+                args.db, args.project, args.agent, policy, args.policy,
+                state_poll=args.state_poll_seconds, term_grace=args.term_grace_seconds,
+                pause_drain=args.pause_drain_seconds,
+            )
             return 0
         database = synced_database(remote, args.db) if remote is not None else nullcontext(args.db)
         with database as path:
