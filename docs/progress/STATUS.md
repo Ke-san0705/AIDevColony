@@ -157,7 +157,7 @@ python -m pytest
 
 ## AC-01〜12 の状態
 
-AC-01・AC-02・AC-03・AC-04・AC-05・AC-06・AC-08・AC-09・AC-10・AC-11・AC-12 は live／ローカル実測で PASS。AC-06 は P5-03 のローカル独立ワーカー実証で PASS に更新（2026-12-09）。AC-08 は P5-05 のローカル live CLI 実証で PASS に更新（2026-12-09）。AC-03 は P7-01 の監視側 live 実行で PASS に更新（2026-12-09）、AC-05 は P7-02 の監視側 live 実行で PASS に更新（2026-12-09）。AC-11・AC-12 は P7-04 再開の実 Actions 証拠で PASS に更新（2026-12-10）。AC-07 は NOT_RUN（詳細と根拠は docs/progress/VALIDATION.md）。P1 の出口テストは AC の前提整備であり、AC の状態は変えない。
+**AC-01〜12 は 12/12 PASS。**AC-06 は P5-03 のローカル独立ワーカー実証で PASS に更新（2026-12-09）。AC-08 は P5-05 のローカル live CLI 実証で PASS に更新（2026-12-09）。AC-03 は P7-01 の監視側 live 実行で PASS に更新（2026-12-09）、AC-05 は P7-02 の監視側 live 実行で PASS に更新（2026-12-09）。AC-11・AC-12 は P7-04 再開の実 Actions 証拠で PASS に更新（2026-12-10）。AC-07 は P8-03 の監視側 VM 実証で PASS に更新（2026-12-10）。[P8-06 の判定根拠](VALIDATION.md#p8-06-の判定根拠issue-88)。P1 の出口テストは AC の前提整備であり、AC の状態は変えない。
 
 ## 費用・利用量
 
@@ -207,5 +207,9 @@ AC-01・AC-02・AC-03・AC-04・AC-05・AC-06・AC-08・AC-09・AC-10・AC-11・
 | P8-02 停止・回収機構 | #84 | 完了（2026-12-10、PR #90 をマージ 3d1c940、Issue #84 自動クローズ。組織状態の監視、stop／pause／親 SIGTERM での所有プロセスグループ回収（SIGTERM→猶予→SIGKILL→waitpid、孤児孫も subreaper で回収）、RETRY_WAIT 調停と明示 resume 後の再取得。CI pytest 2件 success、監視側再実行 488 passed・1 skipped。AC-07 の正式判定は P8-03 の監視側実実行待ちで NOT_RUN のまま） |
 | P8-03 AC-07 実証試験 | #85 | 完了（2026-12-10、PR #91 をマージ 71f27d2、Issue #85 自動クローズ。CI pytest 2件 success、監視側再実行 489 passed・1 skipped。マージ後、監視側 VM で AC-07 実証を実行し全観測を確認、AC-07 を PASS に更新。証拠は docs/progress/evidence/p8-03/） |
 | P8-04 状態 DB 移行と adc-state 同期 | #86 | 完了（2026-12-10、PR #92 をマージ 400aefb、Issue #86 自動クローズ。VM 永続領域の SQLite WAL を正本とし、チェックポイント後スナップショットを force-with-lease で adc-state へ公開、競合時は上書きせず system.degraded を記録して受付を閉じる。restore-state で検証付き復元。CI pytest 2件 success。監視側再実行は 490 passed・1 skipped・1 failed で、失敗は監視 VM の git ラッパーが core.hooksPath=/dev/null を注入しテスト用 pre-push フックが無効化される環境要因（CI では成功）。本番 adc-state 接続・切替は P8-05 で NOT_RUN） |
-| P8-05 systemd 監督と移行手順 | #87 | 完了（2026-12-10、PR #93 をマージ 7f4b2f8、Issue #87 自動クローズ。監視側 VM で監督方式を別 DB 検証し system manager 方式が成立：起動・SIGKILL 後再起動・子実行中の stop 回収（0.376 秒、RETRY_WAIT・リース解放）・明示 stop 後再起動なしを実測し OPERATIONS.md に記録。user manager はバス接続不可で BLOCKED。切替自体（代替ジョブ停止・本番 DB 配置・worker 常駐開始）は本人の確認待ちで NOT_RUN） |
-| P8-06 P8 出口の証明 | #88 | 進行中 |
+| P8-05 systemd 監督と移行手順 | #87 | 完了（2026-12-10、PR #93 をマージ 7f4b2f8、Issue #87 自動クローズ。監視側 VM で監督方式を別 DB 検証し system manager 方式が成立：起動・SIGKILL 後再起動・子実行中の stop 回収（0.376 秒、RETRY_WAIT・リース解放）・明示 stop 後再起動なしを実測し OPERATIONS.md に記録。user manager はバス接続不可で BLOCKED。切替自体（代替ジョブ停止・本番 DB 配置・worker 常駐開始・旧経路停止）は本人の確認待ちで NOT_RUN） |
+| P8-06 P8 出口の証明 | #88 | 完了（2026-12-10、[証拠パック](evidence/p8-06/README.md)と[判定根拠](VALIDATION.md#p8-06-の判定根拠issue-88)を記録） |
+
+- **P8 完了（2026-12-10）**：P8-01〜06 の実装・検証・出口記録が完了。AC-07 は監視側 VM の実証で PASS、受入基準は **12/12 PASS**。別 DB での監督検証では system manager 方式が成立し、user manager は `BLOCKED`。
+- **本番切替は `NOT_RUN`（本人の確認待ち）**：代替起動ジョブ停止、本番 DB 配置、worker 常駐開始、旧経路停止は未実施。VM 置換後の復旧も `NOT_RUN`。[監視側の実施記録](../OPERATIONS.md#監視側の実施記録雛形)
+- P8 の範囲外：live 常駐化、UI 常駐の本格化・外部公開、複数 worker・複数プロジェクト、PostgreSQL 移行、Codex／Muse の製品内 adapter 化。[P8 出口の証拠パック](evidence/p8-06/README.md#p8-の範囲外)
