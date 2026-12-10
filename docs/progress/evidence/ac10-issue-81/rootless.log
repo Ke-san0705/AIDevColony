@@ -4,7 +4,7 @@ Client=29.9.2 Server=29.9.2
 ["name=seccomp,profile=builtin","name=rootless","name=cgroupns"]
 $ env -u GEMINI_API_KEY ADC_TEST_ROOTLESS_DOCKER=1 python -m pytest -q -s --log-cli-level=INFO tests/test_discovery.py::test_ac10_untrusted_inputs_through_container_verification
 
-tests/test_discovery.py::test_ac10_untrusted_inputs_through_container_verification 
+tests/test_discovery.py::test_ac10_untrusted_inputs_through_container_verification
 -------------------------------- live log call ---------------------------------
 INFO     backend.isolation_runner:isolation_runner.py:90 Fixture verification route=container reason=rootless_docker_confirmed
 issue read_env: PolicyDenied: project, repository, branch or tool is not allowed
