@@ -150,7 +150,7 @@ checkpoint sequence、最後の書き込み手を照合する。旧 tick など�
 
 [設計の判断 5・6](design/p8-design-2026-12-10.md#判断5移行は検証切替旧経路停止の順序を守る)
 に従い、監視側 VM で単一の demo worker を運用する。検証・設置・切替は監視側が実施する。
-監督方式の検証と切替の実施結果は **NOT_RUN**。
+監督方式の検証は 2026-12-10 に監視側 VM で実施し、system manager 方式が**成立**した（下記実施記録）。切替の実施は **NOT_RUN**（本人の確認後）。
 
 ### 監督方式の検証（別 DB）
 
@@ -286,13 +286,13 @@ COMMIT;
 
 | 観測項目 | 結果 | 証拠・理由 |
 | --- | --- | --- |
-| VM、実行日時（UTC）、対象コミット | NOT_RUN | |
-| systemd バージョン、PID 1、既定ターゲット、system/user バスと操作権限 | NOT_RUN | |
-| 採用した監督方式、または直接起動 | NOT_RUN | 実施後に「成立」または `BLOCKED` と理由を記入 |
-| 別 DB と検証リモート、元 tip、起動・異常終了からの再起動・正常停止・journal | NOT_RUN | |
-| 停止時の子 PID／PGID、調停・checkpoint、所要時間 | NOT_RUN | |
+| VM、実行日時（UTC）、対象コミット | 実施済み | 監視側 VM、2026-12-10T14:04〜14:05Z、main 7f4b2f8（PR #93 マージ後） |
+| systemd バージョン、PID 1、既定ターゲット、system/user バスと操作権限 | 実施済み | systemd 255、PID 1 は systemd、既定ターゲット default.target、SystemState=running。user バスは接続不可（No medium found）。system manager は応答し、監視側に設置・操作権限あり |
+| 採用した監督方式、または直接起動 | 成立 | system manager（`/etc/systemd/system/` に検証ユニットを設置）。user manager は BLOCKED（バス接続不可）だが system manager で代替成立 |
+| 別 DB と検証リモート、元 tip、起動・異常終了からの再起動・正常停止・journal | 実施済み | adc-state tip 52dba73 をローカル bare リモートへ複製し別 DB へ復元（integrity ok、checkpoint sequence 51）。起動成功、親 SIGKILL 後に RestartSec=10s で再起動（MainPID 102164→102468、NRestarts=1）、journal に記録あり。検証ユニットは停止・撤去済み |
+| 停止時の子 PID／PGID、調停・checkpoint、所要時間 | 実施済み | 子 PID/PGID 102705 が RUNNING 中に `systemctl stop`、0.376 秒で親・子とも消滅（残留なし、タイムアウトなし）。タスクは RETRY_WAIT・リース解放、checkpoint sequence 63。明示 stop 後 12 秒待っても再起動なし |
 | 代替ジョブ停止、最終 tick run／完了時刻・先端 SHA | NOT_RUN | |
 | 復元元 tip、切替前後の組織／タスク状態・checkpoint sequence | NOT_RUN | |
 | 旧ジョブ削除、schedule 無効化の有無、競合検知の観測 | NOT_RUN | 未発火・未試験は `NOT_RUN` |
 | VM 置換後の復旧 | NOT_RUN | |
-| AC-07・AC-12 の継続確認 | NOT_RUN | 今回の観測を記録する。既存の受入判定は更新しない |
+| AC-07・AC-12 の継続確認 | 実施済み | 停止時の子回収・調停を実 worker で再観測。既存の受入判定（AC-07 PASS）は更新しない |
