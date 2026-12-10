@@ -211,5 +211,5 @@ python -m pytest
 | P8-06 P8 出口の証明 | #88 | 完了（2026-12-10、[証拠パック](evidence/p8-06/README.md)と[判定根拠](VALIDATION.md#p8-06-の判定根拠issue-88)を記録） |
 
 - **P8 完了（2026-12-10）**：P8-01〜06 の実装・検証・出口記録が完了。AC-07 は監視側 VM の実証で PASS、受入基準は **12/12 PASS**。別 DB での監督検証では system manager 方式が成立し、user manager は `BLOCKED`。
-- **本番切替は `NOT_RUN`（本人の確認待ち）**：代替起動ジョブ停止、本番 DB 配置、worker 常駐開始、旧経路停止は未実施。VM 置換後の復旧も `NOT_RUN`。[監視側の実施記録](../OPERATIONS.md#監視側の実施記録雛形)
+- **本番切替を実施（2026-12-11 00:41〜00:43 JST、本人の承認後）**：代替起動ジョブを停止・削除し、最終 tick run 48583443977（success）完了後に adc-state tip def64019 から正本 DB を監視 VM の永続領域へ配置（integrity ok、checkpoint sequence 52、タスク3件 SUCCEEDED）。worker は system manager の adc-worker.service として常駐開始・enable 済みで、起動前後の状態一致を確認。ただし監視 VM に Git の push 認証情報が無いため worker は `--state-remote` 省略でローカル DB のみを正本としており、adc-state への公開は認証情報待ちで未有効化。tick schedule の無効化は本人のブラウザ作業のため未実施（任意）。VM 置換後の復旧は `NOT_RUN`。[監視側の実施記録](../OPERATIONS.md#監視側の実施記録雛形)
 - P8 の範囲外：live 常駐化、UI 常駐の本格化・外部公開、複数 worker・複数プロジェクト、PostgreSQL 移行、Codex／Muse の製品内 adapter 化。[P8 出口の証拠パック](evidence/p8-06/README.md#p8-の範囲外)
