@@ -1,10 +1,10 @@
 import type { Room } from './colony';
 
-type Point = { x: number; y: number };
+export type Point = { x: number; y: number };
 type Footprint = Point & { width: number; depth: number };
 type Colors = readonly [top: string, left: string, right: string];
 type Box = Footprint & { height: number; base: number; colors: Colors };
-type OfficeRoom = Footprint & { room: Room; tone: string };
+export type OfficeRoom = Footprint & { room: Room; tone: string };
 
 const wallHeight = 28;
 const tileSize = 120;
@@ -88,11 +88,27 @@ function plant(x: number, y: number): Box[] {
   ];
 }
 
-function desk(x: number, y: number, chair: Colors): Box[][] {
-  return [
-    [box(x, y, 29, 16, 12, wood), box(x + 8, y + 4, 14, 4, 10, dark, 12)],
-    [box(x + 9, y + 21, 11, 10, 7, chair), box(x + 9, y + 28, 11, 3, 7, chair, 7)],
-  ];
+export type Workstation = Point & { scale: number; tone: string; lit: boolean };
+
+export function workstationPositions({ x, y, scale }: Workstation) {
+  return {
+    seat: project(x + 15 * scale, y + 24 * scale),
+    standby: project(x + 15 * scale, y + 47 * scale),
+  };
+}
+
+function drawWorkstation(ctx: CanvasRenderingContext2D, station: Workstation) {
+  const { x, y, tone, lit, scale } = station;
+  const anchor = project(x, y);
+  ctx.save();
+  ctx.translate(anchor.x, anchor.y);
+  ctx.scale(scale, scale);
+  drawBox(ctx, box(0, 0, 29, 16, 12, wood));
+  drawBox(ctx, box(8, 4, 14, 4, 10, dark, 12));
+  polygon(ctx, [project(9, 8, 21), project(21, 8, 21),
+    project(21, 8, 14), project(9, 8, 14)], lit ? '#a6e2cc' : '#101923');
+  drawBox(ctx, box(9, 20, 12, 10, 6, [tone, '#7d6e75', '#a08d90']));
+  ctx.restore();
 }
 
 function furnishings({ room, tone }: OfficeRoom): Box[][] {
@@ -103,9 +119,9 @@ function furnishings({ room, tone }: OfficeRoom): Box[][] {
       return [board, [box(28, 22, 54, 26, 11, wood)],
         [box(36, 53, 11, 9, 8, accent)], [box(63, 53, 11, 9, 8, accent)], plant(89, 9)];
     case 'development':
-      return [...desk(19, 10, accent), ...desk(59, 10, accent), plant(91, 12)];
+      return [plant(91, 12)];
     case 'research':
-      return [board, ...desk(24, 20, accent), [box(65, 16, 22, 12, 12, wood)], plant(91, 7)];
+      return [board, [box(65, 16, 22, 12, 12, wood)], plant(91, 7)];
     case 'experiment':
       return [[box(20, 15, 59, 20, 13, white),
         box(28, 19, 10, 9, 8, accent, 13), box(58, 19, 12, 8, 10, dark, 13)], plant(91, 9)];
@@ -116,13 +132,13 @@ function furnishings({ room, tone }: OfficeRoom): Box[][] {
         [box(22, 23, 30, 19, 9, wood)], plant(85, 17),
       ];
     case 'verification':
-      return [board, ...desk(30, 21, accent), [box(74, 13, 18, 20, 11, wood)]];
+      return [board, [box(74, 13, 18, 20, 11, wood)]];
     case 'lounge':
       return [plant(23, 24), plant(308, 25),
         [box(86, 26, 70, 22, 9, accent), box(86, 26, 70, 5, 11, accent, 9)],
-        [box(100, 60, 42, 20, 8, wood)],
+        [box(100, 49, 42, 12, 8, wood)],
         [box(204, 24, 62, 22, 9, accent), box(204, 24, 62, 5, 11, accent, 9)],
-        [box(213, 58, 42, 20, 8, wood)]];
+        [box(213, 48, 42, 12, 8, wood)]];
   }
 }
 
@@ -132,9 +148,16 @@ const furniture = officeRooms.flatMap(room => furnishings(room).map(parts => {
   return { boxes, depth };
 })).sort((a, b) => a.depth - b.depth);
 
-export function drawOffice(ctx: CanvasRenderingContext2D) {
+export function drawOffice(ctx: CanvasRenderingContext2D, stations: Workstation[]) {
   for (const room of officeRooms) drawRoom(ctx, room);
-  for (const { boxes } of furniture) {
-    for (const part of boxes) drawBox(ctx, part);
-  }
+  const objects = [
+    ...furniture.map(({ boxes, depth }) => ({
+      depth, draw: () => { for (const part of boxes) drawBox(ctx, part); },
+    })),
+    ...stations.map(station => ({
+      depth: project(station.x + 29 * station.scale, station.y + 30 * station.scale).y,
+      draw: () => drawWorkstation(ctx, station),
+    })),
+  ];
+  for (const { draw } of objects.sort((a, b) => a.depth - b.depth)) draw();
 }
