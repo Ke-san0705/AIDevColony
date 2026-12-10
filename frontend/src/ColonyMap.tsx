@@ -8,6 +8,9 @@ import { characterHalfWidth, characterState, drawCharacter, headHeight, placeCha
 
 const point = { x: 0, y: 0 };
 const roomTransitionMs = 240;
+const plaqueHeight = 22;
+const plaquePadding = 12;
+const plaqueInset = 2;
 const reducedMotionQuery = '(prefers-reduced-motion: reduce)';
 type Placement = {
   room: Agent['room']['value'];
@@ -142,30 +145,56 @@ export function ColonyMap({ agents, selected, select, stale, motion }: Props) {
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.font = '600 12px system-ui, sans-serif';
+      ctx.font = '600 13px system-ui, sans-serif';
 
       const occupied: Bounds[] = [];
+      const maxTextWidth = size.width - 2 * plaqueInset - plaquePadding;
+      const textWidth = (value: string) => ctx.measureText(value).width;
+
+      function ellipsize(value: string, maxWidth: number) {
+        if (textWidth(value) <= maxWidth) return value;
+        if (textWidth('…') > maxWidth) return '';
+        const letters = Array.from(value).slice(0, Math.floor(maxWidth));
+        while (textWidth(letters.join('') + '…') > maxWidth) letters.pop();
+        return letters.join('') + '…';
+      }
+
+      function agentLabel(id: string, status: string, maxWidth: number) {
+        const separator = ' ／ ';
+        const suffix = separator + ellipsize(status, maxWidth - textWidth('…' + separator));
+        return ellipsize(id, maxWidth - textWidth(suffix)) + suffix;
+      }
+
       function plaque(value: string, x: number, bottom: number, border: string, avoidOverlap = false) {
         if (!ctx || x < 0 || x > size.width || bottom < 0 || bottom > size.height) return;
-        const width = Math.min(size.width - 4, avoidOverlap ? 138 : Infinity, Math.ceil(ctx.measureText(value).width) + 12);
-        if (width <= 12) return;
-        const clamp = (center: number) => Math.max(width / 2 + 2, Math.min(center, size.width - width / 2 - 2));
-        let center = clamp(x);
-        let y = Math.max(22, bottom);
-        const bounds = (): Bounds => ({ left: center - width / 2 - 2, right: center + width / 2 + 2, top: y - 22, bottom: y + 2 });
+        const width = Math.ceil(textWidth(value)) + plaquePadding;
+        if (width + 2 * plaqueInset > size.width) return;
+        const clampX = (center: number) =>
+          Math.max(width / 2 + plaqueInset, Math.min(center, size.width - width / 2 - plaqueInset));
+        const clampY = (y: number) => Math.max(plaqueHeight + plaqueInset, Math.min(y, size.height - plaqueInset));
+        let center = clampX(x);
+        let y = clampY(bottom);
+        const bounds = (): Bounds => ({
+          left: center - width / 2 - plaqueInset, right: center + width / 2 + plaqueInset,
+          top: y - plaqueHeight - plaqueInset, bottom: y + plaqueInset,
+        });
         if (avoidOverlap && occupied.some(other => overlaps(other, bounds()))) {
-          // Prefer a nearby label above the character, with a connector when displaced.
-          search: for (let offset = 0; offset <= size.height; offset += 22) {
-            for (const candidate of [x, x - width / 2, x + width / 2, x - width, x + width]) {
-              center = clamp(candidate);
-              y = bottom - offset;
-              if (y >= 22 && occupied.every(other => !overlaps(other, bounds()))) break search;
-              center = clamp(x);
-              y = Math.max(22, bottom);
+          const step = plaqueHeight + 2 * plaqueInset;
+          // Search above the sprite first, then below it if the upper rows are occupied.
+          search: for (let offset = 0; offset <= size.height; offset += step) {
+            for (const row of [bottom - offset, bottom + offset]) {
+              if (row < plaqueHeight || row > size.height - plaqueInset) continue;
+              for (const candidate of [x, x - width / 2, x + width / 2, x - width, x + width]) {
+                center = clampX(candidate);
+                y = clampY(row);
+                if (occupied.every(other => !overlaps(other, bounds()))) break search;
+              }
             }
+            center = clampX(x);
+            y = clampY(bottom);
           }
         }
-        if (avoidOverlap && (Math.abs(center - x) > 4 || bottom - y > 4)) {
+        if (avoidOverlap && (Math.abs(center - x) > 4 || Math.abs(bottom - y) > 4)) {
           ctx.beginPath();
           ctx.moveTo(center, y);
           ctx.lineTo(x, bottom);
@@ -175,14 +204,14 @@ export function ColonyMap({ agents, selected, select, stale, motion }: Props) {
         }
         occupied.push(bounds());
         ctx.beginPath();
-        ctx.roundRect(center - width / 2, y - 20, width, 20, 4);
+        ctx.roundRect(center - width / 2, y - plaqueHeight, width, plaqueHeight, 4);
         ctx.fillStyle = '#151f2b';
         ctx.fill();
         ctx.lineWidth = 1;
         ctx.strokeStyle = border;
         ctx.stroke();
         ctx.fillStyle = '#e9f1fb';
-        ctx.fillText(value, center, y - 9.5, width - 12);
+        ctx.fillText(value, center, y - plaqueHeight / 2 + 0.5);
       }
 
       for (const room of layout) {
@@ -212,13 +241,14 @@ export function ColonyMap({ agents, selected, select, stale, motion }: Props) {
       hitTargets.current = targets;
 
       const current = markers.find(marker => marker.id === selected);
-      if (current) plaque(current.id + ' ／ ' + current.state.label, 0, 23, '#a6e2cc');
+      if (current) {
+        plaque(agentLabel(current.id, current.state.label, maxTextWidth), 0, plaqueHeight + plaqueInset, '#a6e2cc');
+      }
       for (const marker of [...markers].reverse()) {
         const { id, x, y, state, tone, workingPose } = marker;
-        const letters = Array.from(id.replace(/^demo-/, ''));
-        const shortId = letters.length > 9 ? letters.slice(0, 8).join('') + '…' : letters.join('');
-        const bottom = y - (headHeight(workingPose) + 9) * spriteSize;
-        plaque(shortId + ' ／ ' + state.label, x, bottom, id === selected ? '#a6e2cc' : state.mark ?? tone, true);
+        const label = agentLabel(id.replace(/^demo-/, ''), state.label, Math.min(190, maxTextWidth));
+        const bottom = y - (headHeight(workingPose) + 12) * spriteSize;
+        plaque(label, x, bottom, id === selected ? '#a6e2cc' : state.mark ?? tone, true);
       }
 
       if (moving) frame = requestAnimationFrame(paint);
