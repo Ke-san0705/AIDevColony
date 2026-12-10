@@ -214,3 +214,7 @@ python -m pytest
 - **本番切替を実施（2026-12-11 00:41〜00:43 JST、本人の承認後）**：代替起動ジョブを停止・削除し、最終 tick run 48583443977（success）完了後に adc-state tip def64019 から正本 DB を監視 VM の永続領域へ配置（integrity ok、checkpoint sequence 52、タスク3件 SUCCEEDED）。worker は system manager の adc-worker.service として常駐開始・enable 済みで、起動前後の状態一致を確認。ただし監視 VM に Git の push 認証情報が無いため worker は `--state-remote` 省略でローカル DB のみを正本としており、adc-state への公開は当初認証情報待ちで未有効化だったが、下記の API ミラー方式で有効化済み。tick schedule の無効化は本人のブラウザ作業のため未実施（任意）。VM 置換後の復旧は `NOT_RUN`。[監視側の実施記録](../OPERATIONS.md#監視側の実施記録雛形)
 - **adc-state 公開を API ミラー方式で有効化（2026-12-11 01:20 JST、本人の承認後）**：専用トークンの安全な登録が不成立だったため、運用側スクリプトが DB の整合スナップショットを取り、tip sidecar と adc-state 先端の一致を確認してから Git Data API（force なし）で公開し、成功後に sidecar を更新する。不一致時は公開せず競合として報告する。製品本体の git 同期は未有効化のまま。初回公開 tip def64019→018673ca（checkpoint sequence 52、blob 照合一致）、2回目は変化なしスキップを確認。以後は1時間ごとの定期ジョブで実行し、失敗・競合時のみ報告する。[監視側の実施記録](../OPERATIONS.md#監視側の実施記録雛形)
 - P8 の範囲外：live 常駐化、UI 常駐の本格化・外部公開、複数 worker・複数プロジェクト、PostgreSQL 移行、Codex／Muse の製品内 adapter 化。[P8 出口の証拠パック](evidence/p8-06/README.md#p8-の範囲外)
+
+## P9 タスク（箱庭UI刷新）
+
+- P9 開始（2026-12-11）：本人の方向指示（アイソメトリックなオフィス・ドールハウス、簡素なキャラクター、会社フロアのイメージ）を受け、設計書 docs/design/p9-design-2026-12-11.md を作成。本人の standing rule（設計案ができたら即開発開始）により開始。フロントエンドのみの刷新で、Backend API・イベント契約 v1 は変更しない。実状態と矛盾する演出は禁止（AC-09 真正性を維持）
