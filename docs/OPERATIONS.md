@@ -150,7 +150,7 @@ checkpoint sequence、最後の書き込み手を照合する。旧 tick など�
 
 [設計の判断 5・6](design/p8-design-2026-12-10.md#判断5移行は検証切替旧経路停止の順序を守る)
 に従い、監視側 VM で単一の demo worker を運用する。検証・設置・切替は監視側が実施する。
-監督方式の検証は 2026-12-10 に監視側 VM で実施し、system manager 方式が**成立**した（下記実施記録）。切替の実施は **NOT_RUN**（本人の確認後）。
+監督方式の検証は 2026-12-10 に監視側 VM で実施し、system manager 方式が**成立**した（下記実施記録）。切替は 2026-12-11 00:41〜00:43 JST（2026-12-10T15:41〜15:43Z）に本人の承認を得て実施済み（下記実施記録）。ただし監視 VM に Git の push 認証情報が無いため、worker は `--state-remote` を省略してローカル DB のみを正本として常駐しており、adc-state への公開は認証情報を用意できた時点で有効化する後段作業（未有効化）。
 
 ### 監督方式の検証（別 DB）
 
@@ -291,8 +291,8 @@ COMMIT;
 | 採用した監督方式、または直接起動 | 成立 | system manager（`/etc/systemd/system/` に検証ユニットを設置）。user manager は BLOCKED（バス接続不可）だが system manager で代替成立 |
 | 別 DB と検証リモート、元 tip、起動・異常終了からの再起動・正常停止・journal | 実施済み | adc-state tip 52dba73 をローカル bare リモートへ複製し別 DB へ復元（integrity ok、checkpoint sequence 51）。起動成功、親 SIGKILL 後に RestartSec=10s で再起動（MainPID 102164→102468、NRestarts=1）、journal に記録あり。検証ユニットは停止・撤去済み |
 | 停止時の子 PID／PGID、調停・checkpoint、所要時間 | 実施済み | 子 PID/PGID 102705 が RUNNING 中に `systemctl stop`、0.376 秒で親・子とも消滅（残留なし、タイムアウトなし）。タスクは RETRY_WAIT・リース解放、checkpoint sequence 63。明示 stop 後 12 秒待っても再起動なし |
-| 代替ジョブ停止、最終 tick run／完了時刻・先端 SHA | NOT_RUN | |
-| 復元元 tip、切替前後の組織／タスク状態・checkpoint sequence | NOT_RUN | |
-| 旧ジョブ削除、schedule 無効化の有無、競合検知の観測 | NOT_RUN | 未発火・未試験は `NOT_RUN` |
+| 代替ジョブ停止、最終 tick run／完了時刻・先端 SHA | 実施済み | 2026-12-11 00:41 JST に代替起動ジョブを無効化。直前の代替起動が dispatch した最終 tick run 48583443977（workflow_dispatch、2026-12-10T15:41:12Z 開始、15:41:32Z 完了、success）を確認し、実行中・保留中の tick は無し。adc-state tip は def64019d2c06acb93b0d670716dcd17d2f2ff56 |
+| 復元元 tip、切替前後の組織／タスク状態・checkpoint sequence | 実施済み | main 5b34f95 のチェックアウトと venv を永続領域（`~/.local/share/ai-dev-colony/`）に用意し、`restore-state` で tip def64019 から `~/.local/state/ai-dev-colony/state.sqlite3` へ復元（出力 `state_tip` の一致を確認、tip sidecar 保存済み）。復元直後と worker 起動直後のいずれも integrity ok、組織状態 RUNNING、checkpoint sequence 52、タスク3件（demo-add-double-coverage／new-task／stopped-task）すべて SUCCEEDED・リースなし、イベント52件で一致し連続性を確認。worker は `adc-worker.service`（system manager、`/etc/systemd/system/`）として 2026-12-10T15:42:53Z に起動し ActiveState=active、enable 済み（is-enabled=enabled）。Git の push 認証情報が無いため `--state-remote` は省略し、adc-state への公開は未有効化（認証情報待ち） |
+| 旧ジョブ削除、schedule 無効化の有無、競合検知の観測 | 一部実施 | 代替起動ジョブは worker 稼働と状態の連続性を確認後に削除済み。tick schedule の無効化は本人のブラウザ作業のため未実施（任意）。schedule 起動は設置以来一度も発火していない（全 run が workflow_dispatch）。競合検知の実地観測は未実施のため `NOT_RUN` |
 | VM 置換後の復旧 | NOT_RUN | |
 | AC-07・AC-12 の継続確認 | 実施済み | 停止時の子回収・調停を実 worker で再観測。既存の受入判定（AC-07 PASS）は更新しない |
