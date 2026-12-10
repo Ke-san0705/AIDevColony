@@ -81,3 +81,65 @@ Actions のキャッシュや一時成果物は補助資料として扱う。
 公開リポジトリの履歴には公開可能なデータのみを保存し、キーの値を DB、ログ、PR に記録しない。
 
 確認済みの操作と未検証の範囲は [P5 証拠パック](progress/evidence/p5-06/README.md) を参照。
+
+## 常駐 demo worker の状態同期（P8-04）
+
+監視 VM の永続領域に正本 DB を配置する。既定は
+`~/.local/state/ai-dev-colony/state.sqlite3`。別の DB は `--db` で指定する。
+worker は同じ DB の二重起動を `flock` で拒否し、SQLite を WAL モードで使う。
+従来の tick と代替起動ジョブの切替は P8-05 で行う。切替前の検証には
+別 DB とテスト用の bare Git リポジトリを使う。
+
+### 復元と起動
+
+1. 障害復旧では監視側で worker とローカル DB の書き込みを停止し、
+   残っている DB、WAL、SHM、`.adc-state-tip` を保全する。
+   初回移行では P8-05 の手順で最後の tick の完了を確認する。
+2. 最新の `adc-state` スナップショットを新規パスに復元する。
+   `restore-state` は取得したコミットの DB を検査して配置し、同じコミットの SHA を
+   JSON の `state_tip` に出力する。既存 DB や WAL などの sidecar があるパスへの復元は拒否する。
+
+   ```sh
+   ADC_DB="$HOME/.local/state/ai-dev-colony/state.sqlite3"
+   python -m backend restore-state --state-remote "$ADC_STATE_REMOTE" --db "$ADC_DB"
+   ```
+
+3. 復元 DB の組織状態、checkpoint sequence、タスク状態を直前の運用記録と照合する。
+   復旧の粒度は **スナップショットの同期頻度**。最後に公開に成功した時点より後の
+   イベントは失われる。未同期の操作を再実行する前に外部成果物と監査記録を照合する。
+4. Git のコミット用 identity とリモートへの書き込み権限を用意し、復元コマンドが
+   出力した SHA を `ADC_RESTORED_TIP` に設定して監視 VM で起動する。
+
+   ```sh
+   python -m backend worker --db "$ADC_DB" --state-remote "$ADC_STATE_REMOTE" \
+     --state-tip "$ADC_RESTORED_TIP"
+   ```
+
+   再起動時は `--state-tip` を省略する。worker が DB の隣に保存した
+   `<DB名>.adc-state-tip` を使う。空の検証用リモートへの初回公開では、デモ用 DB を
+   `seed-demo` で作成して `--state-tip absent` を指定する。ローカルだけのデモでは
+   `--state-remote` を省略できる。
+
+### 公開と競合対応
+
+運用者の停止・一時停止・再開操作は、監視 VM のローカル DB に対して
+`Coordinator.project_command` で行う。worker は起動時、これらの操作後、タスク完了後に
+同期を予約する。実行中の子プロセスが片付いた後にチェックポイントを作成し、
+`state.sqlite3` だけを `adc-state` に公開する。公開試行の最短間隔は既定 30 秒で、
+`--state-sync-seconds` で変更できる。間隔内の複数のイベントは次回の同期にまとめる。
+通信障害や子プロセスの実行により実際の同期間隔は延びる。worker プロセスを終了する前に、
+必要な停止イベントとチェックポイントがリモートに反映されたことを確認する。
+
+DB に保存する情報は既存の v1 イベントと運用状態に限る。WAL、ロック、
+tip 管理ファイル、環境変数や認証情報は公開対象に含めない。
+リモート URL に認証情報を埋め込まず、キーは環境変数から渡す。
+
+起動時または公開時に tip の不一致を検知すると、worker はリモートの更新を拒否し、
+ローカル DB に `system.degraded`（`reason=state_sync_conflict`）を記録して新規受付を
+閉じ、`StateConflict` で終了する。再起動でも保存済みの tip を使用する。
+push 成功とローカルへの tip 記録の間で異常終了した場合も、不一致として扱う。
+
+競合時は監視側がローカル DB と `adc-state` の双方のイベント列を保全し、先端 SHA、
+checkpoint sequence、最後の書き込み手を照合する。旧 tick などの原因を解消し、
+採用する履歴を決めてから復元・再開する。新しい SHA を古い DB の tip として
+設定する方法や強制 push による復旧は避ける。

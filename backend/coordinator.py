@@ -199,6 +199,23 @@ class Coordinator:
 
         return OrganizationState(self._once(idempotency_key, ["organization", target], transition))
 
+    def record_state_sync_conflict(self) -> None:
+        """Close admission and audit an unexpected writer on the state branch."""
+        with self._store._atomic_write() as db:
+            current = self._organization_state(db)
+            previous = db.execute(
+                """SELECT json_extract(payload, '$.reason') FROM events
+                   WHERE project_id = ? AND type = ? ORDER BY sequence DESC LIMIT 1""",
+                (self._project_id, EventType.SYSTEM_DEGRADED),
+            ).fetchone()
+            if current != OrganizationState.DEGRADED or previous is None or previous[0] != "state_sync_conflict":
+                db.execute("UPDATE projects SET state = ? WHERE project_id = ?",
+                           (OrganizationState.DEGRADED, self._project_id))
+                self._event(db, self._now(), EventType.SYSTEM_DEGRADED, {
+                    "from": current, "to": OrganizationState.DEGRADED, "reason": "state_sync_conflict",
+                })
+            self._store.checkpoint(self._project_id)
+
     def project_command(
         self, command: Literal["pause", "resume", "stop", "set_goal"],
         *, idempotency_key: str, goal: str | None = None,

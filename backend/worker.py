@@ -8,10 +8,12 @@ import signal
 import sqlite3
 import subprocess
 import sys
+from contextlib import ExitStack
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from math import isfinite
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from time import monotonic, sleep
 from uuid import uuid4
 
@@ -26,8 +28,10 @@ from backend.mock_adapter import DEMO_MODE
 from backend.policy import Operation, PolicyConfig, PolicyDenied
 from backend.provider import Review
 from backend.state_machine import OrganizationState, TaskState
+from backend.state_sync import StateConflict, WorkerStateSync
 from backend.tick import LoopState, reduce_tick, run_mock_attempt
 
+DEFAULT_STATE_SYNC_SECONDS = 30.0
 DEFAULT_WORKER_DB = Path.home() / ".local/state/ai-dev-colony/state.sqlite3"
 DEMO_DELAY_ENV = "ADC_WORKER_DEMO_DELAY_SECONDS"
 _POLL_SECONDS = 0.2
@@ -176,6 +180,7 @@ class Worker:
         self.coordinator = Coordinator(store, project_id, mode=policy.mode)
         self.control = ExecutionControl(store, project_id, policy)
         self.children: dict[int, OwnedChild] = {}
+        self.snapshot_pending = False
         self.command_cursor = 0
         self.resume_required = False
 
@@ -204,6 +209,7 @@ class Worker:
                 (self.project_id, self.command_cursor),
             ).fetchall()
             self.command_cursor = self._event_cursor(db)
+        self.snapshot_pending |= bool(commands)
         stop_seen = pause_seen = False
         for row in commands:
             self.resume_required = row["type"] == EventType.SYSTEM_PAUSED
@@ -360,6 +366,7 @@ class Worker:
             self.control.release(reservation_id)
             self._checkpoint(child, "task_complete" if feedback is None else "retry_wait",
                              processed=int(feedback is None))
+            self.snapshot_pending |= feedback is None
         return failed
 
     def reclaim(
@@ -422,16 +429,20 @@ def run_worker(
     db_path: Path, project_id: str, agent_id: str, policy: PolicyConfig, policy_path: Path,
     *, state_poll: float = DEFAULT_STATE_POLL_SECONDS, term_grace: float = DEFAULT_TERM_GRACE_SECONDS,
     pause_drain: float = DEFAULT_PAUSE_DRAIN_SECONDS,
+    state_remote: str | None = None, state_tip: str | None = None,
+    state_sync_interval: float = DEFAULT_STATE_SYNC_SECONDS,
 ) -> None:
     if policy.mode != DEMO_MODE:
         raise PolicyDenied("worker requires demo mode")
     _demo_delay()
     if not all(isfinite(value) and value >= 0 for value in (state_poll, term_grace, pause_drain)) or not state_poll:
         raise ValueError("worker intervals must be finite and nonnegative, with a positive state poll interval")
-    db_path = db_path.resolve(strict=True)
+    if not isfinite(state_sync_interval) or state_sync_interval < 0:
+        raise ValueError("state sync interval must be finite and nonnegative")
+    db_path = db_path.expanduser().resolve(strict=True)
     if not db_path.is_file():
         raise FileNotFoundError
-    with db_path.with_name(f"{db_path.name}.worker.lock").open("a") as lock:
+    with db_path.with_name(f"{db_path.name}.worker.lock").open("a") as lock, ExitStack() as resources:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as error:
@@ -449,9 +460,15 @@ def run_worker(
             _enable_child_subreaper()
             worker = Worker(EventStore(db_path, reduce_tick), project_id, agent_id, policy,
                             policy_path.resolve(), lock.fileno())
+            sync = None
+            if state_remote is not None:
+                directory = resources.enter_context(TemporaryDirectory(prefix="adc-state-"))
+                sync = WorkerStateSync(state_remote, db_path, state_tip, Path(directory) / "git")
+                sync.verify()
+                worker.snapshot_pending = True
             worker.recover_orphaned_reservations()
             worker.initialize_admission()
-            next_recovery = next_state_poll = 0.0
+            next_recovery = next_state_poll = next_sync = 0.0
             drain_deadline = None
             while not stopping:
                 now = monotonic()
@@ -475,7 +492,20 @@ def run_worker(
                     break
                 if not worker.children:
                     drain_deadline = None
-                if not draining and not stopping:
+                # Keep Git I/O outside child execution so a slow remote cannot delay
+                # stop handling or lease recovery for an owned child.
+                sync_due = sync is not None and worker.snapshot_pending and monotonic() >= next_sync
+                if sync_due and not worker.children:
+                    try:
+                        worker.store.checkpoint(project_id)
+                        sync.publish()
+                    except (OSError, sqlite3.Error, subprocess.SubprocessError) as error:
+                        print(f"worker: state sync will retry ({type(error).__name__})", file=sys.stderr)
+                    else:
+                        worker.snapshot_pending = False
+                    next_sync = monotonic() + state_sync_interval
+                    sync_due = False
+                if not draining and not stopping and not sync_due:
                     if not worker.children and monotonic() >= next_recovery:
                         worker.coordinator.recover_expired()
                         next_recovery = monotonic() + 1
@@ -486,6 +516,9 @@ def run_worker(
                             break
                 if not stopping:
                     sleep(min(_POLL_SECONDS, state_poll))
+        except StateConflict:
+            worker.coordinator.record_state_sync_conflict()
+            raise
         finally:
             try:
                 if worker is not None:
