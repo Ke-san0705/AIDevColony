@@ -251,11 +251,12 @@ class Coordinator:
         return Event.model_validate(result)
 
     def _next_candidate(
-        self, db: sqlite3.Connection, states: tuple[TaskState, ...],
+        self, db: sqlite3.Connection, states: tuple[TaskState, ...], *, task_id: str | None = None,
     ) -> sqlite3.Row | None:
         return db.execute(
             """SELECT task.task_id, task.state FROM tasks AS task
                WHERE task.project_id = ? AND task.state IN (SELECT value FROM json_each(?))
+                 AND (? IS NULL OR task.task_id = ?)
                  AND task.lease IS NULL
                  AND json_type(task.dependencies) = 'array'
                  AND NOT EXISTS (
@@ -268,14 +269,16 @@ class Coordinator:
                      )
                  )
                ORDER BY task.task_id LIMIT 1""",
-            (self._project_id, json.dumps(states), TaskState.SUCCEEDED),
+            (self._project_id, json.dumps(states), task_id, task_id, TaskState.SUCCEEDED),
         ).fetchone()
 
     def claim_next(
-        self, agent_id: str, *, ttl: timedelta, idempotency_key: str,
+        self, agent_id: str, *, ttl: timedelta, idempotency_key: str, task_id: str | None = None,
     ) -> Lease | None:
         """Claim one eligible task in task ID order and allocate its next fence."""
         agent_id = _IDENTIFIER.validate_python(agent_id)
+        if task_id is not None:
+            task_id = _IDENTIFIER.validate_python(task_id)
         if ttl <= timedelta(0):
             raise ValueError("lease TTL must be positive")
 
@@ -287,33 +290,36 @@ class Coordinator:
                 (self._project_id, agent_id),
             ).fetchone() is None:
                 raise KeyError("unknown agent")
-            row = self._next_candidate(db, (TaskState.READY,))
+            row = self._next_candidate(db, (TaskState.READY,), task_id=task_id)
             if row is None:
                 return None
 
             require_task_transition(TaskState.READY, TaskState.CLAIMED)
             now = self._now()
-            task_id = row["task_id"]
+            claimed_id = row["task_id"]
             generation = db.execute(
                 """INSERT INTO task_fences (project_id, task_id, generation) VALUES (?, ?, 1)
                    ON CONFLICT (project_id, task_id) DO UPDATE SET generation = generation + 1
                    RETURNING generation""",
-                (self._project_id, task_id),
+                (self._project_id, claimed_id),
             ).fetchone()[0]
             if type(generation) is not int:
                 raise OverflowError("fencing generation exhausted")
-            lease = Lease(task_id, agent_id, generation, (now + ttl).timestamp())
+            lease = Lease(claimed_id, agent_id, generation, (now + ttl).timestamp())
             db.execute(
                 """UPDATE tasks SET state = ?, assignee = ?, attempts = attempts + 1, lease = ?
                    WHERE project_id = ? AND task_id = ?""",
-                (TaskState.CLAIMED, agent_id, json.dumps(asdict(lease)), self._project_id, task_id),
+                (TaskState.CLAIMED, agent_id, json.dumps(asdict(lease)), self._project_id, claimed_id),
             )
             self._event(db, now, EventType.TASK_CLAIMED,
                         {"from": TaskState.READY, "to": TaskState.CLAIMED},
-                        task_id=task_id, agent_id=agent_id)
+                        task_id=claimed_id, agent_id=agent_id)
             return asdict(lease)
 
-        result = self._once(idempotency_key, ["claim", agent_id, str(ttl)], claim)
+        request: list[JsonValue] = ["claim", agent_id, str(ttl)]
+        if task_id is not None:
+            request.append(task_id)
+        result = self._once(idempotency_key, request, claim)
         return None if result is None else _LEASE.validate_python(result)
 
     def _set_task_state(

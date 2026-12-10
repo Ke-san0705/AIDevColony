@@ -1,5 +1,6 @@
 """Run one finite, SQLite-only demo tick."""
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
@@ -63,16 +64,108 @@ def reduce_tick(state: State, event: Event) -> State:
     return state
 
 
+def run_mock_attempt(
+    store: EventStore, coordinator: Coordinator, project_id: str, lease: Lease,
+    base: str, *, deadline: float, lease_deadline: datetime, rework_limit: int,
+    key: str, tick_id: str, run_id: str, phases: list[LoopState],
+    attempt: int, feedback: Review | None, before_implement: Callable[[float], None] | None = None,
+    emit: Callable[..., Event], decision_before_transition: bool = False, defer_retry: bool = False,
+) -> tuple[LoopState, Review | None, tuple[Event, ...], str]:
+    adapter = MockAdapter()
+    task_id = lease.task_id
+    base_digest = candidate_digest(DemoCandidate(base, ()))
+
+    def timeout() -> float:
+        remaining = min(deadline - monotonic(), (lease_deadline - datetime.now(UTC)).total_seconds())
+        if remaining <= 0:
+            raise BudgetExceeded("tick deadline reached while processing a demo task")
+        return remaining
+
+    attempt_key = f"{key}:{attempt}"
+
+    def advance(target: TaskState) -> None:
+        timeout()
+        coordinator.transition_task(
+            task_id, target, agent_id=lease.agent_id, fencing_token=lease.fencing_token,
+            idempotency_key=f"{attempt_key}:{target}",
+        )
+
+    context = {"task_id": task_id, "run_id": run_id, "correlation_id": tick_id}
+    implement_context = {**context, "source": "mock_adapter", "agent_id": lease.agent_id}
+    review_context = {**context, "source": "mock_adapter", "agent_id": REVIEWER}
+
+    advance(TaskState.RUNNING)
+    phases.append(LoopState.IMPLEMENT)
+    emit(store, project_id, EventType.TOOL_STARTED,
+           {"operation": "implement", "attempt": attempt + 1}, **implement_context)
+    if before_implement is not None:
+        before_implement(timeout())
+    implementation = adapter.implement(lease.agent_id, task_id, base, feedback, timeout_seconds=timeout())
+    candidate = implementation.value
+    head_digest = candidate_digest(candidate)
+    evidence = {"base_digest": base_digest, "head_digest": head_digest, "attempt": attempt + 1}
+    emit(store, project_id, EventType.TOOL_COMPLETED,
+           {**evidence, "operation": "implement", "usage": usage_payload(implementation.usage)},
+           **implement_context)
+
+    advance(TaskState.VERIFYING)
+    phases.append(LoopState.VERIFY)
+    verified = verify(task_id, candidate)
+    verification = emit(store, project_id, EventType.VERIFICATION_COMPLETED,
+                          {**evidence, "passed": verified}, **context)
+    results = (verification,)
+    nominator = PLANNER
+
+    if verified:
+        advance(TaskState.REVIEWING)
+        phases.append(LoopState.REVIEW)
+        emit(store, project_id, EventType.TOOL_STARTED,
+               {"operation": "review", **evidence}, **review_context)
+        review = adapter.review(REVIEWER, task_id, candidate, timeout_seconds=timeout())
+        feedback = review.value
+        emit(store, project_id, EventType.TOOL_COMPLETED,
+               {"operation": "review", **evidence, "usage": usage_payload(review.usage)},
+               **review_context)
+        review_event = emit(
+            store, project_id, EventType.TASK_REVIEW_COMPLETED,
+            {**evidence, "verdict": feedback.verdict, "summary": feedback.summary}, **review_context,
+        )
+        results += (review_event,)
+        nominator = REVIEWER
+        if feedback.verdict == "approved":
+            advance(TaskState.INTEGRATING)
+            phases.append(LoopState.INTEGRATE)
+            emit(store, project_id, EventType.INTEGRATION_COMPLETED,
+                   {**evidence, "decision": "approved", "simulation": True}, **context)
+            advance(TaskState.SUCCEEDED)
+            phases.append(LoopState.REFLECT)
+            return LoopState.REFLECT, feedback, results, nominator
+    else:
+        feedback = Review("changes_requested", "Fixture verification failed")
+
+    phases.append(LoopState.REWORK)
+    if attempt == rework_limit:
+        if not decision_before_transition:
+            advance(TaskState.BLOCKED)
+        emit(store, project_id, EventType.DECISION_MADE,
+             {**evidence, "decision": "blocked", "reason": "rework_limit"}, **context)
+        if decision_before_transition:
+            advance(TaskState.BLOCKED)
+        return LoopState.REWORK, None, results, nominator
+
+    if not defer_retry:
+        advance(TaskState.RETRY_WAIT)
+    return LoopState.REWORK, feedback, results, nominator
+
+
 def _run_mock_task(
     store: EventStore, coordinator: Coordinator, project_id: str, lease: Lease,
     base: str, *, deadline: float, lease_deadline: datetime, rework_limit: int,
     key: str, tick_id: str, run_id: str, phases: list[LoopState],
     allow_handoff: bool,
 ) -> LoopState:
-    adapter = MockAdapter()
     task_id = lease.task_id
-    base_digest = candidate_digest(DemoCandidate(base, ()))
-    feedback: Review | None = None
+    feedback = None
 
     def timeout() -> float:
         remaining = min(deadline - monotonic(), (lease_deadline - datetime.now(UTC)).total_seconds())
@@ -82,73 +175,15 @@ def _run_mock_task(
 
     for attempt in range(rework_limit + 1):
         attempt_key = f"{key}:{attempt}"
+        state, feedback, results, nominator = run_mock_attempt(
+            store, coordinator, project_id, lease, base,
+            deadline=deadline, lease_deadline=lease_deadline, rework_limit=rework_limit,
+            key=key, tick_id=tick_id, run_id=run_id, phases=phases,
+            attempt=attempt, feedback=feedback, emit=record,
+        )
+        if state == LoopState.REFLECT or feedback is None:
+            return state
 
-        def advance(target: TaskState) -> None:
-            timeout()
-            coordinator.transition_task(
-                task_id, target, agent_id=lease.agent_id, fencing_token=lease.fencing_token,
-                idempotency_key=f"{attempt_key}:{target}",
-            )
-
-        context = {"task_id": task_id, "run_id": run_id, "correlation_id": tick_id}
-        implement_context = {**context, "source": "mock_adapter", "agent_id": lease.agent_id}
-        review_context = {**context, "source": "mock_adapter", "agent_id": REVIEWER}
-
-        advance(TaskState.RUNNING)
-        phases.append(LoopState.IMPLEMENT)
-        record(store, project_id, EventType.TOOL_STARTED,
-               {"operation": "implement", "attempt": attempt + 1}, **implement_context)
-        implementation = adapter.implement(lease.agent_id, task_id, base, feedback, timeout_seconds=timeout())
-        candidate = implementation.value
-        head_digest = candidate_digest(candidate)
-        evidence = {"base_digest": base_digest, "head_digest": head_digest, "attempt": attempt + 1}
-        record(store, project_id, EventType.TOOL_COMPLETED,
-               {**evidence, "operation": "implement", "usage": usage_payload(implementation.usage)},
-               **implement_context)
-
-        advance(TaskState.VERIFYING)
-        phases.append(LoopState.VERIFY)
-        verified = verify(task_id, candidate)
-        verification = record(store, project_id, EventType.VERIFICATION_COMPLETED,
-                              {**evidence, "passed": verified}, **context)
-        results = (verification,)
-        nominator = PLANNER
-
-        if verified:
-            advance(TaskState.REVIEWING)
-            phases.append(LoopState.REVIEW)
-            record(store, project_id, EventType.TOOL_STARTED,
-                   {"operation": "review", **evidence}, **review_context)
-            review = adapter.review(REVIEWER, task_id, candidate, timeout_seconds=timeout())
-            feedback = review.value
-            record(store, project_id, EventType.TOOL_COMPLETED,
-                   {"operation": "review", **evidence, "usage": usage_payload(review.usage)},
-                   **review_context)
-            review_event = record(
-                store, project_id, EventType.TASK_REVIEW_COMPLETED,
-                {**evidence, "verdict": feedback.verdict, "summary": feedback.summary}, **review_context,
-            )
-            results += (review_event,)
-            nominator = REVIEWER
-            if feedback.verdict == "approved":
-                advance(TaskState.INTEGRATING)
-                phases.append(LoopState.INTEGRATE)
-                record(store, project_id, EventType.INTEGRATION_COMPLETED,
-                       {**evidence, "decision": "approved", "simulation": True}, **context)
-                advance(TaskState.SUCCEEDED)
-                phases.append(LoopState.REFLECT)
-                return LoopState.REFLECT
-        else:
-            feedback = Review("changes_requested", "Fixture verification failed")
-
-        phases.append(LoopState.REWORK)
-        if attempt == rework_limit:
-            advance(TaskState.BLOCKED)
-            record(store, project_id, EventType.DECISION_MADE,
-                   {**evidence, "decision": "blocked", "reason": "rework_limit"}, **context)
-            return LoopState.REWORK
-
-        advance(TaskState.RETRY_WAIT)
         coordinator.transition_task(task_id, TaskState.READY, idempotency_key=f"{attempt_key}:ready")
         successor = lease.agent_id
         if allow_handoff and successor == IMPLEMENTER:
