@@ -157,7 +157,7 @@ python -m pytest
 
 ## AC-01〜12 の状態
 
-AC-01・AC-02・AC-03・AC-04・AC-05・AC-06・AC-08・AC-09 は live／ローカル実測で PASS。AC-06 は P5-03 のローカル独立ワーカー実証で PASS に更新（2026-12-09）。AC-08 は P5-05 のローカル live CLI 実証で PASS に更新（2026-12-09）。AC-03 は P7-01 の監視側 live 実行で PASS に更新（2026-12-09）、AC-05 は P7-02 の監視側 live 実行で PASS に更新（2026-12-09）。AC-07・AC-10・AC-11・AC-12 は NOT_RUN（詳細と根拠は docs/progress/VALIDATION.md）。P1 の出口テストは AC の前提整備であり、AC の状態は変えない。
+AC-01・AC-02・AC-03・AC-04・AC-05・AC-06・AC-08・AC-09・AC-11・AC-12 は live／ローカル実測で PASS。AC-06 は P5-03 のローカル独立ワーカー実証で PASS に更新（2026-12-09）。AC-08 は P5-05 のローカル live CLI 実証で PASS に更新（2026-12-09）。AC-03 は P7-01 の監視側 live 実行で PASS に更新（2026-12-09）、AC-05 は P7-02 の監視側 live 実行で PASS に更新（2026-12-09）。AC-11・AC-12 は P7-04 再開の実 Actions 証拠で PASS に更新（2026-12-10）。AC-07・AC-10 は NOT_RUN（詳細と根拠は docs/progress/VALIDATION.md）。P1 の出口テストは AC の前提整備であり、AC の状態は変えない。
 
 ## 費用・利用量
 
@@ -192,5 +192,5 @@ AC-01・AC-02・AC-03・AC-04・AC-05・AC-06・AC-08・AC-09 は live／ロー�
 | P7-01 AC-03 観測シナリオの実装 | #72 | 完了（PR #77 をマージ a0814d4、Issue #72 クローズ。監視側 live 実行で AC-03 のイベント列を同一相関 ID で確認し、VALIDATION.md で AC-03 を PASS に更新。証拠は監視側に保管） |
 | P7-02 AC-05 再配信シナリオの実装 | #73 | 完了（PR #78 をマージ b1b4281、Issue #73 クローズ。監視側 live 実行で AC-05 の再配信前後の照合項目がすべて一致し、VALIDATION.md で AC-05 を PASS に更新。証拠は監視側に保管） |
 | P7-03 AC-10 検証器のコンテナ隔離ランナー | #74 | 完了（PR #79 をマージ a888a5c、Issue #74 クローズ。監視側で pytest を再実行し 479 件成功。AC-10 全体は NOT_RUN のまま維持し、判定根拠を VALIDATION.md に記録） |
-| P7-04 実 Actions 証拠の取得 | #75 | 再開中（2026-12-10 に tick ワークフロー設置完了を受け Issue #75 を開き直した。手動起動 run 48475643305 が success し checkpoint 23→24、状態保存コミット 41b77641。AC-11 用の課題投入（new-task = READY）を adc-state 60160379 に公開済み。schedule 起動は 05:17・06:17 UTC の2枠とも発火しなかった（ワークフローは active、cron 設定は正常）ため、残りの実行は workflow_dispatch 待ち。AC-07・AC-11・AC-12 は判定未了） |
+| P7-04 実 Actions 証拠の取得 | #75 | 完了（2026-12-10、Issue #75 を開き直して実 Actions 証拠を取得しクローズ。ADC tick の別 job 4 件（run 48475643305／48492957489／48493416299／48494142150、すべて success）で checkpoint 24→34→38→47 と adc-state 保存コミットの連鎖を確認。AC-11・AC-12 を PASS に更新、AC-07 は停止維持と明示再開を実証したが「製品による稼働中の所有プロセス回収」の証拠が残り NOT_RUN のまま。判定根拠は VALIDATION.md の P7-04 再開節、証拠パックは docs/progress/evidence/p7-04-actions/） |
 | P7-05 P7 出口の証明 | #76 | 完了（PR #80 をマージ 2f6ed9a、Issue #76 自動クローズ。証拠パック docs/progress/evidence/p7-05/README.md を集約し、VALIDATION.md に P7-05 の判定根拠を記録。AC-03・AC-05 は PASS、AC-07・AC-10・AC-11・AC-12 は NOT_RUN のまま） |
