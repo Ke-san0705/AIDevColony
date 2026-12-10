@@ -1,11 +1,13 @@
 # ADC 運用手順
 
-方式 A は、1 回の起動で有限の tick を実行し、SQLite を `adc-state` に保存する。
+切替後の運用は [常駐 demo worker](#常駐-demo-worker-p8-05) を参照する。
+
+切替前の方式 A は、1 回の起動で有限の tick を実行し、SQLite を `adc-state` に保存する。
 UI は観察用。起動・停止・再開は権限を持つ運用者が行う。
 設計根拠は [設計書 §9.2](DESIGN.md#92-adcの稼働方式) と
 [ADR-002](adr/adr-002-persistent-store.md) を参照。
 
-## 起動
+## 起動（旧 tick）
 
 1. リポジトリルートで Python 3.12 と Git を用意し、`python -m pip install -r backend/requirements.txt` を実行する。Git のコミット用 identity と state の読み書き権限を設定する。
 2. 初回だけ [tick 設置手順の state 初期化](ci/tick.md#初回の-state-作成) を実行する。既存の `adc-state` がある場合はその DB を引き継ぐ。
@@ -23,7 +25,7 @@ python -m backend tick --state-remote "$ADC_STATE_REMOTE" \
 ジョブの上限は 30 分、tick の時間上限は 900 秒、処理は 1 tick あたり最大 2 タスク。
 呼び出し数などの制限は [ポリシー](../backend/policy.toml) を参照。
 
-## 停止
+## 停止（旧 tick）
 
 1. Actions を利用中なら ADC tick ワークフローを無効化し、保留中の起動を取り消す。ローカルで起動している場合は追加の起動を止める。
 2. 実行中の tick が終了して state 保存を完了するまで待つ。緊急時は対象 Actions run をキャンセルする。ローカルでは運用者が起動した対象プロセスを終了し、所有する子プロセスの残留を確認する。中断時は最終 push の成否を確認する。
@@ -55,13 +57,13 @@ print(event.model_dump_json())
 PY
 ```
 
-## 再開
+## 再開（旧 tick）
 
 1. 停止理由が解消したこと、前回ジョブが終了したこと、リモートの先端と保留タスクを確認する。予算枯渇・認証障害・重大なポリシー違反では原因を解消するまで運転を保留する。
 2. 権限を持つ運用者が上のコマンド末尾の引数を `resume` に変更して実行する。`system.resumed` と `to=RUNNING` が保存されたことを確認する。`BUDGET_EXHAUSTED` や `DEGRADED` からの直接再開は拒否されるため、障害の回復を先に行う。
 3. Actions を無効化していた場合は有効化し、手動または定期起動を 1 回確認する。設置前はローカルの起動コマンドを使う。保存済み sequence の続きから進み、適格な課題があれば取得することを確認する。
 
-## 障害時の対応
+## 障害時の対応（旧 tick）
 
 | 症状 | 確認と対応 |
 | --- | --- |
@@ -87,14 +89,14 @@ Actions のキャッシュや一時成果物は補助資料として扱う。
 監視 VM の永続領域に正本 DB を配置する。既定は
 `~/.local/state/ai-dev-colony/state.sqlite3`。別の DB は `--db` で指定する。
 worker は同じ DB の二重起動を `flock` で拒否し、SQLite を WAL モードで使う。
-従来の tick と代替起動ジョブの切替は P8-05 で行う。切替前の検証には
-別 DB とテスト用の bare Git リポジトリを使う。
+切替前の検証には別 DB とテスト用の bare Git リポジトリを使う。
+初回移行は [切替順序](#切替順序) に従う。
 
 ### 復元と起動
 
 1. 障害復旧では監視側で worker とローカル DB の書き込みを停止し、
    残っている DB、WAL、SHM、`.adc-state-tip` を保全する。
-   初回移行では P8-05 の手順で最後の tick の完了を確認する。
+   初回移行では [切替順序](#切替順序) に従って最後の tick の完了を確認する。
 2. 最新の `adc-state` スナップショットを新規パスに復元する。
    `restore-state` は取得したコミットの DB を検査して配置し、同じコミットの SHA を
    JSON の `state_tip` に出力する。既存 DB や WAL などの sidecar があるパスへの復元は拒否する。
@@ -107,7 +109,7 @@ worker は同じ DB の二重起動を `flock` で拒否し、SQLite を WAL モ
 3. 復元 DB の組織状態、checkpoint sequence、タスク状態を直前の運用記録と照合する。
    復旧の粒度は **スナップショットの同期頻度**。最後に公開に成功した時点より後の
    イベントは失われる。未同期の操作を再実行する前に外部成果物と監査記録を照合する。
-4. Git のコミット用 identity とリモートへの書き込み権限を用意し、復元コマンドが
+4. 直接起動の場合は Git のコミット用 identity とリモートへの書き込み権限を用意し、復元コマンドが
    出力した SHA を `ADC_RESTORED_TIP` に設定して監視 VM で起動する。
 
    ```sh
@@ -143,3 +145,154 @@ push 成功とローカルへの tip 記録の間で異常終了した場合も�
 checkpoint sequence、最後の書き込み手を照合する。旧 tick などの原因を解消し、
 採用する履歴を決めてから復元・再開する。新しい SHA を古い DB の tip として
 設定する方法や強制 push による復旧は避ける。
+
+## 常駐 demo worker（P8-05）
+
+[設計の判断 5・6](design/p8-design-2026-12-10.md#判断5移行は検証切替旧経路停止の順序を守る)
+に従い、監視側 VM で単一の demo worker を運用する。検証・設置・切替は監視側が実施する。
+監督方式の検証と切替の実施結果は **NOT_RUN**。
+
+### 監督方式の検証（別 DB）
+
+1. 監視側 VM の永続領域にマージ済みコードのチェックアウトと Python 3.12 の venv を用意し、
+   `backend/requirements.txt` の依存を揃える。
+   [ユニット](../deploy/systemd/adc-worker.service) の `adc` および `/home/adc/...` は配置例。
+   インストールするコピーで `User=`、`WorkingDirectory=`、`ExecStart=` の Python・DB・
+   ポリシーの絶対パスを実際の値に置き換える。実行ユーザーで DB ディレクトリへの書き込み、
+   venv の実行、Git のコミット用 identity と非対話認証を確認する。秘密の値は環境変数からのみ渡し、
+   ユニット本文・CLI 引数・URL・ログ・実施記録に記載しない。demo worker に Gemini キーは不要。
+2. 本番 tick と代替起動ジョブを稼働させたまま、実行ユーザーで別 DB とローカルの bare Git
+   リポジトリを用意する。下記は Bash の例。リポジトリルートで venv を使い、
+   `ADC_STATE_REMOTE` には認証情報を含まない本番 URL を設定しておく。
+
+   ```bash
+   test_dir="$(mktemp -d)"
+   git init --bare "$test_dir/state.git"
+   git --git-dir="$test_dir/state.git" fetch --no-tags -- "$ADC_STATE_REMOTE" refs/heads/adc-state
+   git --git-dir="$test_dir/state.git" update-ref refs/heads/adc-state FETCH_HEAD
+   python -m backend restore-state --state-remote "$test_dir/state.git" --db "$test_dir/state.sqlite3"
+   ```
+
+   各コマンドの成功を確認してから進む。復元結果の `state_tip` を記録し、
+   下記の「切替順序」4 と同じ方法で **検証 DB** の隣に保存する。
+   `adc-worker-verify.service` として用意したコピーの `--db` と `--state-remote` が
+   両方とも検証先の絶対パスになっていることを確認してから起動する。
+3. `systemctl --version`、`ps -p 1 -o comm=`、`systemctl get-default`、
+   `systemctl show --property=SystemState`、`systemctl --user get-default` を実行し、
+   終了コードと結果を記録する。2026-12-10 の既知の観測は systemd 255、最小構成の
+   `default.target`、user バス接続不可（`Failed to connect to bus: No medium found`）。
+   これは検証手順を実行した結果ではない。
+4. guest の system manager が応答し、監視側に設置・操作権限がある場合は、
+   検証用ユニットを `/etc/systemd/system/` に配置し、`sudo systemctl daemon-reload`、
+   `sudo systemctl start adc-worker-verify.service` を実行する。
+   実行ユーザーの user manager が利用でき、ログアウト後も稼働できる構成
+   （`loginctl show-user "$(id -un)" -p Linger` と再ログイン後の稼働で確認）なら、
+   `User=` と system manager 用の `network-online.target` への依存を外したコピーを
+   `~/.config/systemd/user/` に配置し、`systemctl --user daemon-reload`、
+   `systemctl --user start adc-worker-verify.service` を使う。実際の起動ターゲットが
+   配布版の `default.target` と異なる場合は `WantedBy=` を調整する。
+5. 選んだ manager の `systemctl show adc-worker-verify.service -p ActiveState -p MainPID -p NRestarts -p Result`
+   と `journalctl -u adc-worker-verify.service`（user manager なら `journalctl --user --user-unit=adc-worker-verify.service`）
+   で、起動・実行ユーザー・ログを確認する。検証 DB に対してのみ以下を観測する。
+
+   - 子の実行がない状態で検証用の親プロセスを SIGKILL し、`RestartSec` 後に
+     `MainPID` が変わり、`NRestarts` が増え、同じ DB で稼働を続けることを確認する。
+   - 実子が動いている状態で同じ manager の `systemctl stop adc-worker-verify.service` を実行する。
+     子 PID・プロセスグループの消滅と、製品側の `worker_shutdown` による
+     `RETRY_WAIT`・リース／予約解放・checkpoint 保存を DB で確認する。
+     別の検証 DB に demo タスクを用意する場合は `seed-demo` を使う。
+     子の実行時間が短い場合は検証ユニットにだけ `ADC_WORKER_DEMO_DELAY_SECONDS=30` を設定する。
+     停止がタイムアウトせず、明示 stop 後に再起動しないことを journal と manager で確認する。
+     `KillMode=control-group` は停止時に cgroup 全体へ TERM を送り、タイムアウト時の残留も回収する。
+     親による調停・保存の証拠には、cgroup が空になった観測に加えて DB の結果を使う。
+     配布版の `TimeoutStopSec=300s` は子の TERM 猶予（10 秒）、回収・SQLite 調停、
+     アイドル時に進行中の同期に余裕を取った値。実測の停止時間とタイムアウトの有無を記録する。
+6. 検証ユニットを停止・撤去して daemon-reload し、親と子が残っていないことを確認する。
+   別の管理方式を採る場合も、起動・再起動・停止・ログを同じ別 DB で検証する。
+   利用可能な方式が成立すれば方式と証拠を「成立」と記録する。成立しない場合は理由を
+   `BLOCKED` と記録し、切替時は監視側が直接起動して PID・稼働・ログを管理する。
+   直接起動には監督による自動再起動がない。AC-07 の製品側の回収の判定は監督の判定と分ける。
+
+### 切替順序
+
+1. **別 DB で検証する。** 上記の結果を記録し、検証用 worker が終了したことを確認する。
+   この時点の正本は本番の `adc-state`。
+2. **代替起動ジョブを停止する。** 監視側で新規の代替起動を止め、切替中は手動 tick も起動しない。
+3. **最終 tick の完了を確認する。** 代替ジョブと Actions の実行中・保留中の tick を確認し、
+   最終 run の正常終了、state 保存、`checkpoint_sequence` とリモート tip を記録する。
+   保留・実行中の tick が残っている間は移行しない。
+4. **最新 tip から正本 DB を配置する。** 上の `restore-state` を本番 URL と永続領域の新規 DB
+   パスで実行する。出力の `state_tip` が手順 3 の SHA と一致することを確認する。
+   変わっていれば追加の tick や書き込みを調査し、手順 3 に戻って新規パスへ取り直す。
+   起動前の DB の integrity、組織状態、checkpoint sequence、各タスクの状態を記録する。
+   systemd 起動では、復元した DB の隣に同じ SHA を初回の期待 tip として保存する。
+   差し替えや再起動時に最新のリモート SHA を書き直す操作には使わない。
+
+   ```bash
+   # ADC_DB は復元先、ADC_RESTORED_TIP は restore-state が返した照合済みの SHA。
+   (umask 077 && set -o noclobber &&
+     printf '%s\n' "${ADC_RESTORED_TIP:?}" > "${ADC_DB:?}.adc-state-tip")
+   ```
+
+5. **worker を起動する。** 成立した manager に本番名 `adc-worker.service` で設置し、
+   `daemon-reload` の後、`start adc-worker.service` を実行する。
+   監督が `BLOCKED` の場合は同じ永続チェックアウト・venv・引数で直接起動し、出力先を監視側で管理する。
+   保存済み tip を使うので、どちらも `--state-tip` は省略する。直接起動とユニットを併用しない。
+6. **状態の一致を確認する。** 起動直後に手順 4 と同じ項目を取り、最終 tick のスナップショットと
+   照合する。既にタスク実行や期限切れリース回収で進んでいる場合は、増分のイベント sequence と
+   遷移を追って、切替元の状態から連続していることを確認する。STOPPED なら停止を維持する。
+   説明できない差異や `StateConflict` があれば worker を停止して DB と tip を保全し、
+   「公開と競合対応」に従う。稼働確認後に自動起動を採用する場合は、選んだ manager で
+   `enable adc-worker.service` と `is-enabled adc-worker.service` を実行する。
+7. **旧経路を整理する。** worker の稼働と状態の連続性を確認してから停止済みの代替ジョブを削除する。
+   GitHub Actions の tick schedule 無効化は本人のブラウザ作業であり任意。実施有無を記録し、
+   手動 tick を再開しない。schedule が残る場合は将来の発火・キュー遅延・手動操作で二重稼働する
+   リスクがある。ローカルの `flock` は別 DB で動く tick には効かず、双方が公開前に作業を実行
+   し得る。Git の lease と期待 tip の照合で履歴の上書きを防ぎ、worker が不一致を検知した時点で
+   `system.degraded`（`reason=state_sync_conflict`）を記録して新規受付を停止する。
+   journal の `StateConflict`、DB のイベント、Actions の run とリモート tip を突き合わせる。
+   systemd が異常終了後に再起動しても保存済み tip で照合するため、競合を解消するまでは手動で
+   サービスを停止し、双方の履歴と外部成果物を保全する。
+
+状態照合には、DB を読み取り専用で開いて以下を同一トランザクションで取得する。
+DB の書き込みは worker と権限のある運用者によるローカル DB 上の
+`Coordinator.project_command` に限る。組織の停止・再開は `stop`／`resume` を明示して行う。
+サービスの停止はプロセスの終了操作であり、組織を STOPPED にする操作とは別に記録する。
+
+```sql
+BEGIN;
+PRAGMA integrity_check;
+SELECT project_id, state FROM projects ORDER BY project_id;
+SELECT project_id, MAX(sequence) FROM checkpoints GROUP BY project_id ORDER BY project_id;
+SELECT project_id, task_id, state, assignee, lease FROM tasks ORDER BY project_id, task_id;
+COMMIT;
+```
+
+### VM 置換後の復旧と UI
+
+- 永続領域の DB と sidecar、チェックアウト、venv、配布ユニットを確認する。
+  DB が失われていたら「復元と起動」で最後に公開されたスナップショットを復元する。
+  DB の integrity、checkpoint sequence、組織／タスク状態と期待 tip を照合したうえで起動し、
+  STOPPED の維持（明示 resume まで新規取得なし）と、対象があれば期限切れリースの回収を確認する。
+- 置換前に稼働していた子プロセスは消滅しているため、旧 VM での回収や停止前の実行状況は
+  復旧試験からは確認できない。残ったタスクはリース期限切れで調停する。
+  旧 VM の enable 状態が引き継がれる保証はない。置換先で manager の到達性とユニットの配置・
+  `is-enabled` を確認し、必要に応じて再設置、daemon-reload、enable、start を行う。
+- UI サーバーは worker の移行確認後に任意で起動する。専用ユニットを採る場合は同じ永続
+  チェックアウト・venv を使い、起動コマンドを `python -m backend serve --db "$ADC_DB" --port 8765`
+  相当とする。bind は実装どおり localhost（`127.0.0.1`）のみ。外部公開は行わない。
+
+### 監視側の実施記録（雛形）
+
+| 観測項目 | 結果 | 証拠・理由 |
+| --- | --- | --- |
+| VM、実行日時（UTC）、対象コミット | NOT_RUN | |
+| systemd バージョン、PID 1、既定ターゲット、system/user バスと操作権限 | NOT_RUN | |
+| 採用した監督方式、または直接起動 | NOT_RUN | 実施後に「成立」または `BLOCKED` と理由を記入 |
+| 別 DB と検証リモート、元 tip、起動・異常終了からの再起動・正常停止・journal | NOT_RUN | |
+| 停止時の子 PID／PGID、調停・checkpoint、所要時間 | NOT_RUN | |
+| 代替ジョブ停止、最終 tick run／完了時刻・先端 SHA | NOT_RUN | |
+| 復元元 tip、切替前後の組織／タスク状態・checkpoint sequence | NOT_RUN | |
+| 旧ジョブ削除、schedule 無効化の有無、競合検知の観測 | NOT_RUN | 未発火・未試験は `NOT_RUN` |
+| VM 置換後の復旧 | NOT_RUN | |
+| AC-07・AC-12 の継続確認 | NOT_RUN | 今回の観測を記録する。既存の受入判定は更新しない |
