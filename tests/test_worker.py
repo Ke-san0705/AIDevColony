@@ -67,7 +67,9 @@ def running_worker(command, delay):
 
 
 def worker_group(parent_pid):
-    processes = subprocess.check_output(["ps", "-ax", "-o", "pid=,ppid=,pgid=,args="], text=True)
+    processes = subprocess.check_output(
+        ["ps", "-ax", "-ww", "-o", "pid=,ppid=,pgid=,args="], text=True,
+    )
     for line in processes.splitlines():
         pid, ppid, pgid, *command = line.split()
         if int(ppid) == parent_pid and command[1:4] == ["-m", "backend", "worker-task"]:
@@ -75,7 +77,18 @@ def worker_group(parent_pid):
     return None
 
 
-def test_worker_executes_demo_rework_and_checkpoints(tmp_path):
+def test_worker_executes_demo_rework_and_checkpoints(tmp_path, monkeypatch):
+    # Simulate startup diagnostics on each actual worker-task subprocess.
+    (tmp_path / "sitecustomize.py").write_text(
+        'import sys\n'
+        'if sys.orig_argv[1:4] == ["-m", "backend", "worker-task"]:\n'
+        '    print("worker-task diagnostic")\n',
+        encoding="utf-8",
+    )
+    python_paths = [str(tmp_path)]
+    if existing_path := os.environ.get("PYTHONPATH"):
+        python_paths.append(existing_path)
+    monkeypatch.setenv("PYTHONPATH", os.pathsep.join(python_paths))
     store = seeded_store(tmp_path, "bug")
     with running_worker(worker_command(store.path), delay=0.5) as parent:
         pid, pgid = wait_for(lambda: worker_group(parent.pid))

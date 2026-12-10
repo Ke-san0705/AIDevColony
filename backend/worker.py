@@ -249,7 +249,8 @@ class Worker:
                 self._checkpoint(child, "child_error", processed=0)
                 failed = True
                 continue
-            result = json.loads(output)
+            # The child writes its result after any diagnostic output.
+            result = json.loads(output.rstrip().rpartition("\n")[2])
             child.phases.extend(LoopState(phase) for phase in result["phases"])
             feedback = result["feedback"]
             if feedback is not None:
