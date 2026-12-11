@@ -86,9 +86,11 @@ const poses = {
 
 export type CharacterDirection = keyof typeof poses;
 
+export type CharacterPose = { bob?: number; seated?: boolean; gaze?: Point; customArms?: boolean };
+
 export function drawCharacter(ctx: CanvasRenderingContext2D, point: Point, size: number,
   expression: Expression, tone: string, selected: boolean, direction: CharacterDirection = 'se',
-  stride = 0, effort = 0, visibility = 1) {
+  stride = 0, effort = 0, visibility = 1, pose: CharacterPose = {}) {
   ctx.save();
   ctx.translate(point.x, point.y);
   ctx.scale(size, size);
@@ -133,17 +135,19 @@ export function drawCharacter(ctx: CanvasRenderingContext2D, point: Point, size:
   const across = turn * swing * 3;
   const lift = (profile ? 1 : 3) * swing;
   ctx.lineWidth = 1;
+  if (pose.seated) ctx.translate(0, 4);
   shape(-legGap - 2 + across, -7 - Math.max(0, lift), 4, 7, 2, '#dce5eb');
   shape(legGap - 2 - across, -7 + Math.min(0, lift), 4, 7, 2, '#eef3f6');
-  ctx.translate(0, -Math.abs(swing) * 1.8);
-  if (!profile) shape(-10 - across * 0.65, -13 + lift * 0.6, 5, 8, 2.5, tone);
+  ctx.translate(0, (pose.bob ?? 0) - Math.abs(swing) * 1.8);
+  if (!profile && !pose.customArms) shape(-10 - across * 0.65, -13 + lift * 0.6, 5, 8, 2.5, tone);
   shape(-bodyWidth / 2, -17, bodyWidth, 13, 4, tone);
-  shape((profile ? -turn * 3 - 2.5 : 5) + across * 0.65, -13 - lift * 0.6, 5, 8, 2.5, tone);
+  if (!pose.customArms) shape((profile ? -turn * 3 - 2.5 : 5) + across * 0.65, -13 - lift * 0.6, 5, 8, 2.5, tone);
   shape(headX - 9.5, headY - 9, 19, 18, 7, '#ffffff');
 
   if (face) {
     ctx.save();
-    ctx.translate(headX + turn * (profile ? 5.5 : 2.5), headY + (profile ? 0.5 : 1.5));
+    ctx.translate(headX + turn * (profile ? 5.5 : 2.5) + (pose.gaze?.x ?? 0),
+      headY + (profile ? 0.5 : 1.5) + (pose.gaze?.y ?? 0));
     if (profile) {
       drawEye(ctx, 0, turn, expression);
     } else {

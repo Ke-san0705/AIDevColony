@@ -55,7 +55,18 @@ function loopOffset(point: Point) {
       return offset + distance(from, point);
     }
   }
-  throw new Error('Corridor waypoint is outside the loop');
+  let nearest = Infinity;
+  let fallback = 0;
+  for (const { from, to, length, offset } of sides) {
+    const t = clamp(((point.x - from.x) * (to.x - from.x) +
+      (point.y - from.y) * (to.y - from.y)) / length ** 2, 0, 1);
+    const gap = distance(point, interpolate(from, to, t));
+    if (gap < nearest) {
+      nearest = gap;
+      fallback = offset + length * t;
+    }
+  }
+  return fallback;
 }
 
 function forward(from: number, to: number) {

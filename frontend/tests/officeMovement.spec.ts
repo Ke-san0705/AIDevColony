@@ -73,6 +73,21 @@ test('retargets at the current location, freezes on pause, and transfers to the 
   expect(advanceTravelers(people, 16)).toBe(false);
 });
 
+test('redirects an off-loop corridor point without interrupting movement', () => {
+  const people = new Map<string, Traveler>();
+  move(people, { agent: 'meeting' });
+  move(people, { agent: 'development' });
+  const traveler = people.get('agent')!;
+  advanceTravelers(people, 850);
+  expect(traveler.step?.corridor).toBe(true);
+  const displaced = { ...traveler.point, y: traveler.point.y + 4 };
+  traveler.point = displaced;
+  move(people, { agent: 'research' });
+  expect(traveler.walk?.legs[0].from).toMatchObject(displaced);
+  advanceTravelers(people, 4000);
+  expect(traveler.point).toEqual(destination('research').point);
+});
+
 test('opposing walkers move to opposite sides and return to their stations', () => {
   const people = new Map<string, Traveler>();
   move(people, { one: 'meeting', two: 'development' });
@@ -141,7 +156,7 @@ test('plays recorded movement, selects a moving agent, and honors reduced motion
     throw new Error('Moving character shirt was not drawn');
   });
   await canvas.tap({ position: shirt });
-  await expect(map.getByLabel('個体を選択')).toHaveValue('worker');
+  await expect(map.getByRole('button', { name: /^worker / })).toHaveAttribute('aria-pressed', 'true');
   const walking = await pixels();
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await expect(toggle).toBeDisabled();
@@ -164,15 +179,17 @@ test('plays recorded movement, selects a moving agent, and honors reduced motion
   await timeline.getByRole('button', { name: '再生', exact: true }).click();
   await page.clock.runFor(1000);
   await expect(timeline.getByText('カーソル 3', { exact: true })).toBeVisible();
-  await expect(map.getByLabel('個体を選択').locator('option:checked')).toContainText('ラウンジ');
+  await expect(map.getByRole('button', { name: /^worker /, pressed: true })).toContainText('ラウンジ');
   const leaving = await pixels();
   await timeline.getByRole('button', { name: '一時停止', exact: true }).click();
   await page.clock.runFor(4000);
   const lounge = await pixels();
   expect(lounge).not.toBe(leaving);
+  await toggle.click();
+  const staticLounge = await pixels();
   await seek.fill('2');
   await expect(timeline.getByText('カーソル 2', { exact: true })).toBeVisible();
   await seek.fill('3');
   await expect(timeline.getByText('カーソル 3', { exact: true })).toBeVisible();
-  expect(await pixels()).toBe(lounge);
+  expect(await pixels()).toBe(staticLounge);
 });
