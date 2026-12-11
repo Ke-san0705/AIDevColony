@@ -18,6 +18,7 @@ from backend.bridge_adapter import (
     BridgeError,
     BridgeProvider,
     PatchValue,
+    ProposalValue,
     ReviewValue,
     StrictModel,
     atomic_write,
@@ -25,12 +26,13 @@ from backend.bridge_adapter import (
     validate_patch,
     validate_result,
 )
-from backend.discovery import BOUNDARY, COVERAGE, PROJECT, Finding
+from backend.discovery import BOUNDARY, COVERAGE, GOAL, PROJECT, Finding
 from backend.events import EventDraft
 from backend.read_repository import ReadRepository
 
 ACTIVITY_LEASE = timedelta(seconds=30)
-OPERATIONS = {"implement": "codex-bridge", "review": "claude-bridge"}
+OPERATIONS = {"propose": "claude-bridge", "implement": "codex-bridge", "review": "claude-bridge"}
+RESULT_VALUES = {"propose": ProposalValue, "implement": PatchValue, "review": ReviewValue}
 FINDINGS = {finding.key: finding for finding in (BOUNDARY, COVERAGE)}
 
 
@@ -75,7 +77,14 @@ def fixture_finding(request: Request, evidence: dict) -> Finding:
         or metadata.get("operation") != request.operation
         or evidence["agent_id"] != request.agent_id
         or OPERATIONS.get(request.operation) != request.provider
-        or payload.get("criteria") != [finding.criterion]
+    ):
+        raise BridgeError("request is outside the fixture allowlist")
+    if request.operation == "propose":
+        if payload != {"goal": f"{GOAL} {finding.criterion}"}:
+            raise BridgeError("invalid proposal goal")
+        return finding
+    if (
+        payload.get("criteria") != [finding.criterion]
         or not isinstance(payload.get("task_id"), str)
         or not re.fullmatch(f"{finding.key}:[a-f0-9]{{64}}", payload["task_id"])
     ):
@@ -245,11 +254,13 @@ class Monitor:
             raw, _ = read_result(result_file)
             result = validate_result(
                 raw, request.model_dump(mode="json"),
-                PatchValue if request.operation == "implement" else ReviewValue, (finding.path,),
+                RESULT_VALUES[request.operation], (finding.path,),
             )
             if not result.session_ref or not result.session_ref.strip():
                 raise BridgeError("actual session reference is required")
             EventDraft.validate_payload({"session_ref": result.session_ref, "model": result.model})
+            if isinstance(result.value, ProposalValue):
+                EventDraft.validate_payload(result.value.model_dump(mode="json"))
             if isinstance(result.value, ReviewValue):
                 EventDraft.validate_payload({"summary": result.value.summary})
             if isinstance(result.value, PatchValue):

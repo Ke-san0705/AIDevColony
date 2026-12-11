@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 from backend.api import create_app
 from backend.bridge_adapter import BridgeAdapter, BridgeError, atomic_write, bridge_key
 from backend.bridge_monitor import Monitor
-from backend.discovery import BOUNDARY, PROJECT
+from backend.discovery import BOUNDARY, COVERAGE, GOAL, PROJECT
 from backend.event_store import EventStore
 from backend.events import EventDraft
 from backend.tick import reduce_tick
@@ -24,10 +24,10 @@ def bridge(tmp_path):
     monitor = Monitor(db, queue)
     adapter = BridgeAdapter(queue, "codex-bridge", allowed_paths=(BOUNDARY.path,))
 
-    def request(operation="implement", deadline=30):
-        provider = "codex-bridge" if operation == "implement" else "claude-bridge"
-        agent = "worker" if operation == "implement" else "reviewer"
-        publisher = adapter if operation == "implement" else BridgeAdapter(
+    def request(operation="implement", deadline=30, *, provider=None, payload_override=None):
+        provider = provider or ("codex-bridge" if operation == "implement" else "claude-bridge")
+        agent = {"implement": "worker", "review": "reviewer", "propose": "planner"}[operation]
+        publisher = adapter if provider == "codex-bridge" else BridgeAdapter(
             queue, provider, allowed_paths=(BOUNDARY.path,),
         )
         now = datetime.now(UTC)
@@ -44,10 +44,13 @@ def bridge(tmp_path):
         payload = {"task_id": task_id, "criteria": [BOUNDARY.criterion]}
         if operation == "implement":
             payload.update(base=base, feedback=None, allowed_paths=[BOUNDARY.path])
+        elif operation == "propose":
+            payload = {"goal": f"{GOAL} {BOUNDARY.criterion}"}
         else:
             payload.update(diff="")
         published = publisher._request(
-            operation, agent, task_id, 1, payload, now, now + timedelta(seconds=deadline),
+            operation, agent, task_id, 1, payload if payload_override is None else payload_override,
+            now, now + timedelta(seconds=deadline),
         )
         return published, event_id, publisher
 
@@ -135,3 +138,78 @@ def test_review_input_only_contains_diff_and_criteria(bridge):
     assert monitor.operate("input", request_id, None) == {"diff": "", "criteria": [BOUNDARY.criterion]}
     assert monitor.activity()["reviewer"].provider == "claude-bridge"
     assert monitor.activity()["reviewer"].event_id == event_id
+
+
+def proposal_result(request):
+    return {
+        **{field: request[field] for field in ("request_id", "idempotency_key", "provider")},
+        "completed_at": datetime.now(UTC).isoformat(),
+        "session_ref": "planner-session-123",
+        "status": "ok",
+        "value": {"task_id": BOUNDARY.key, "dedupe_key": "fixture-boundary", "criteria": [BOUNDARY.criterion]},
+        "usage": {"calls": 1, "cost": "unknown", "input_tokens": None, "output_tokens": None},
+    }
+
+
+def test_propose_claim_input_and_finish(bridge):
+    db, _, monitor, publish = bridge
+    request, _, adapter = publish("propose")
+    request_id = UUID(request["request_id"])
+    assert monitor.scan() == {"request_id": str(request_id)}
+    goal = f"{GOAL} {BOUNDARY.criterion}"
+    assert monitor.operate("input", request_id, None) == {"goal": goal}
+
+    result_file = db.parent / "result.json"
+    result = proposal_result(request)
+    result_file.write_text(json.dumps(result))
+    monitor.operate("finish", request_id, result_file)
+    assert json.loads((monitor.queue / "results" / f"{request_id}.json").read_bytes()) == result
+    proposal = adapter.propose("planner", goal, task_id=f"{BOUNDARY.key}:{'a' * 64}", timeout_seconds=5)
+    assert proposal.value.task_id == BOUNDARY.key
+    assert proposal.value.dedupe_key == "fixture-boundary"
+    assert proposal.value.criteria == (BOUNDARY.criterion,)
+
+
+@pytest.mark.parametrize("overrides", [
+    {"payload_override": {"goal": f"{GOAL} {COVERAGE.criterion}"}},
+    {"payload_override": {"goal": f"{GOAL} {BOUNDARY.criterion}", "task_id": BOUNDARY.key}},
+    {"provider": "codex-bridge"},
+])
+def test_propose_rejects_outside_fixture_allowlist(bridge, overrides):
+    _, _, monitor, publish = bridge
+    request, _, _ = publish("propose", **overrides)
+    assert monitor.scan() == {}
+    assert monitor.activity() == {}
+    assert (monitor.queue / "requests" / f"{request['request_id']}.json").is_file()
+
+
+@pytest.mark.parametrize(("value", "message"), [
+    ({"verdict": "approved", "summary": "Met the criterion."}, "unexpected bridge result value"),
+    ({"task_id": "fixture", "dedupe_key": "boundary", "criteria": [1]}, "invalid bridge result schema"),
+])
+def test_propose_rejects_invalid_result(bridge, value, message):
+    db, _, monitor, publish = bridge
+    request, _, _ = publish("propose")
+    request_id = UUID(request["request_id"])
+    assert monitor.scan() == {"request_id": str(request_id)}
+    result_file = db.parent / "result.json"
+    result_file.write_text(json.dumps({**proposal_result(request), "value": value}))
+    with pytest.raises(BridgeError, match=message):
+        monitor.operate("finish", request_id, result_file)
+    assert not (monitor.queue / "results" / f"{request_id}.json").exists()
+
+
+@pytest.mark.parametrize("field", ["task_id", "dedupe_key", "criteria"])
+def test_propose_rejects_credential_markers(bridge, field):
+    db, _, monitor, publish = bridge
+    request, _, _ = publish("propose")
+    request_id = UUID(request["request_id"])
+    assert monitor.scan() == {"request_id": str(request_id)}
+    result_file = db.parent / "result.json"
+    result = proposal_result(request)
+    marker = "Bearer synthetic-test-marker"
+    result["value"][field] = [BOUNDARY.criterion, marker] if field == "criteria" else marker
+    result_file.write_text(json.dumps(result))
+    with pytest.raises(ValueError, match="payload contains a credential marker"):
+        monitor.operate("finish", request_id, result_file)
+    assert not (monitor.queue / "results" / f"{request_id}.json").exists()
