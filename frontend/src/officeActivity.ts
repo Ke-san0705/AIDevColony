@@ -1,4 +1,5 @@
-import type { Agent, ColonyEvent, Room, View } from './colony';
+import { agentBridgeState } from './colony';
+import type { Agent, BridgeStates, ColonyEvent, Room, View } from './colony';
 
 export type OfficeActivity = Exclude<Room, 'lounge'> | 'rest' | 'sleep';
 
@@ -8,7 +9,7 @@ const workPhases = new Set(['RUNNING', 'VERIFYING', 'REVIEWING', 'INTEGRATING'])
 // Room facts can outlive the operation that placed the agent there. Resolve their
 // provenance from the same cursor as the projection, for both live and replay.
 export function officeActivities(agents: Record<string, Agent>, events: ColonyEvent[],
-  tasks: View['tasks'] | undefined, organization: string | undefined, stale: boolean) {
+  tasks: View['tasks'] | undefined, organization: string | undefined, stale: boolean, bridgeStates: BridgeStates = {}) {
   const activities = new Map<string, OfficeActivity>();
   if (stale || organization === 'paused' || organization === 'stale') return activities;
   const byEvent = new Map(events.map(event => [event.event_id, event]));
@@ -28,6 +29,9 @@ export function officeActivities(agents: Record<string, Agent>, events: ColonyEv
       activities.set(id, 'sleep');
       continue;
     }
+    const tool = latestTool.get(id);
+    const bridgeIntent = tool?.type === 'tool.started' && typeof tool.payload.bridge_request_key === 'string';
+    if (bridgeIntent && agentBridgeState(id, agent, bridgeStates) !== 'running') continue;
     if (status === 'idle' || status === 'waiting') {
       activities.set(id, 'rest');
       continue;
@@ -42,7 +46,7 @@ export function officeActivities(agents: Record<string, Agent>, events: ColonyEv
       (source.type === 'tool.started' || !workPhases.has(state.value))))) continue;
 
     const statusEvent = agent.status && byEvent.get(agent.status.event_id);
-    if (source?.type === 'tool.started' && latestTool.get(id) === source) {
+    if (source?.type === 'tool.started' && tool === source) {
       activities.set(id, room);
     } else if (source && status === 'working' && statusEvent &&
       (source.type === 'discussion.started' || source.type === 'message.recorded' ||

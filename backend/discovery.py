@@ -18,7 +18,7 @@ from time import monotonic, sleep
 from typing import Literal
 from uuid import uuid4
 
-from backend.bridge_adapter import BRIDGE_PROVIDERS, BridgeAdapter, BridgeError, BridgeProvider
+from backend.bridge_adapter import BRIDGE_PROVIDERS, BridgeAdapter, BridgeError, BridgeProvider, bridge_key
 from backend.demo import BRANCH, REPOSITORY, ROOT, SOURCE_PATH, usage_payload
 from backend.event_store import EventStore
 from backend.events import Event, EventDraft, EventType, JsonValue
@@ -492,6 +492,13 @@ def _discover(
                             fields, ensure_ascii=False, sort_keys=True,
                         ).encode("utf-8")).hexdigest(),
                     }
+                metadata = {
+                    "operation": name, "provider": bridge.provider,
+                    "bridge_request_key": bridge_key(name, bridge_task, attempt),
+                }
+                if name == "implement":
+                    metadata["base_sha"] = base_sha
+                emit(EventType.TOOL_STARTED, metadata, session)
                 result = getattr(bridge, name)(
                     session.agent_id, *args, timeout_seconds=remaining(), attempt=attempt, **options,
                 )

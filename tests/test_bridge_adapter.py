@@ -32,8 +32,8 @@ def claim(queue):
     pytest.fail("no bridge request")
 
 
-def respond(queue, request, value, **fields):
-    data = {
+def bridge_response(request, value, **fields):
+    return {
         "request_id": request["request_id"], "idempotency_key": request["idempotency_key"],
         "provider": request["provider"], "status": "ok", "value": value,
         "model": "test-model", "session_ref": "test-session",
@@ -41,6 +41,10 @@ def respond(queue, request, value, **fields):
         "usage": {"calls": 1, "input_tokens": None, "output_tokens": None, "cost": "unknown"},
         **fields,
     }
+
+
+def respond(queue, request, value, **fields):
+    data = bridge_response(request, value, **fields)
     atomic_write(queue / "results" / f'{request["request_id"]}.json', json.dumps(data).encode())
 
 

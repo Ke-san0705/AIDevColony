@@ -17,7 +17,9 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
 
+from backend.bridge_monitor import Activity, Monitor
 from backend.coordinator import Coordinator, IdempotencyConflict
+from backend.discovery import PROJECT as DISCOVERY_PROJECT
 from backend.event_store import MAX_SEQUENCE, EventStore, Snapshot
 from backend.events import Event, EventDraft, NonBlank
 from backend.projection import ProjectView, project_events
@@ -173,9 +175,10 @@ class EventStream(StreamingResponse):
     media_type = "text/event-stream"
 
 
-def create_app(db_path: Path) -> FastAPI:
+def create_app(db_path: Path, bridge_dir: Path | None = None) -> FastAPI:
     repository = ReadRepository(db_path)
     store = repository.store
+    bridge = Monitor(db_path, bridge_dir)
     app = FastAPI(title="AI Dev Colony API", version="1.0.0")
     router = APIRouter(prefix="/api", responses=_UNAVAILABLE)
 
@@ -226,6 +229,11 @@ def create_app(db_path: Path) -> FastAPI:
         view = project_events(store.read(id, through=through))
         view.project_id = id
         return view
+
+    @router.get("/projects/{id}/bridge", responses=_PROJECT_ERRORS)
+    def bridge_activity(id: NonBlank) -> dict[str, Activity]:
+        repository.require_project(id)
+        return bridge.activity() if id == DISCOVERY_PROJECT else {}
 
     @router.post(
         "/projects/{id}/commands",

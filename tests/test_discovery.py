@@ -1086,8 +1086,11 @@ def test_bridge_discovery_keeps_trusted_verification_and_session_gate(
     tmp_path, live_policy, monkeypatch, independent,
 ):
     from concurrent.futures import ThreadPoolExecutor
+    from time import monotonic, sleep
+    from uuid import UUID
 
-    from test_bridge_adapter import claim, respond
+    from backend.bridge_monitor import Monitor
+    from test_bridge_adapter import bridge_response
 
     monkeypatch.setattr(discovery, "GeminiAdapter", ScriptedGemini)
     db = tmp_path / "run.db"
@@ -1096,12 +1099,27 @@ def test_bridge_discovery_keeps_trusted_verification_and_session_gate(
     store = EventStore(db, reduce_tick)
     policy = live_policy.model_copy(update={"max_rework_attempts": 0, "max_tick_seconds": 8})
     adapters = discovery.DiscoveryAdapters(implementer="codex-bridge", reviewer="claude-bridge")
+    monitor = Monitor(db)
+
+    def claim():
+        end = monotonic() + 3
+        while monotonic() < end:
+            if ticket := monitor.scan():
+                return json.loads((queue / "claimed" / f'{ticket["request_id"]}.json').read_bytes())
+            sleep(0.01)
+        pytest.fail("monitor did not claim a discovery request")
+
+    def respond(request, value, session_ref):
+        request_id = UUID(request["request_id"])
+        result_file = tmp_path / "bridge-response.json"
+        result_file.write_text(json.dumps(bridge_response(request, value, session_ref=session_ref)))
+        monitor.operate("finish", request_id, result_file)
 
     with ThreadPoolExecutor() as executor:
         result = executor.submit(discovery.run_discovery, store, policy, evidence, adapters=adapters,
                                  delivery_id="mixed-bridge")
         for path in (discovery.PATHS if independent else discovery.PATHS[:1]):
-            request = claim(queue)
+            request = claim()
             assert request["provider"] == "codex-bridge"
             assert request["payload"]["allowed_paths"] == [path]
             base = (evidence / path).read_text()
@@ -1110,11 +1128,11 @@ def test_bridge_discovery_keeps_trusted_verification_and_session_gate(
             else:
                 updated = base.replace("\n]", ',\n  ["double", -2, -4],\n  ["double", 3, 6]\n]')
             patch = patch_for(path, base, updated)
-            respond(queue, request, {"diff": patch.diff, "changed_files": [path]}, session_ref="worker-ref")
-            review = claim(queue)
+            respond(request, {"diff": patch.diff, "changed_files": [path]}, session_ref="worker-ref")
+            review = claim()
             assert review["provider"] == "claude-bridge"
             assert set(review["payload"]) == {"task_id", "diff", "criteria"}
-            respond(queue, review, {"verdict": "approved", "summary": "Reviewed."},
+            respond(review, {"verdict": "approved", "summary": "Reviewed."},
                     session_ref="reviewer-ref" if independent else "worker-ref")
         outcome = result.result(timeout=10)
 

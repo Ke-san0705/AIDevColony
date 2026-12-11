@@ -142,6 +142,7 @@ summary { cursor: pointer; min-height: 44px; padding-block: 11px; }
   gap: 4px 10px;
   font-size: 13px;
 }
+.agent-provider { grid-column: 1 / -1; }
 .agent-facts b { color: #aec0d3; font-weight: 400; display: block; }
 @media (max-width: 540px) {
   .agent-roster button { grid-template-columns: minmax(0, 1fr); }

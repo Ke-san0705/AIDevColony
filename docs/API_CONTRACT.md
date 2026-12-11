@@ -14,6 +14,7 @@ python -m backend serve --db demo.db --port 8765
 | `/api/projects` | プロジェクト一覧。ID 順 |
 | `/api/projects/{id}/snapshot` | `project_id`、`sequence`、既存チェックポイントと後続イベントから復元した `state` |
 | `/api/projects/{id}/snapshot/ui` | 個体、議論、予算、モード、同期カーソルを含む UI 投影 |
+| `/api/projects/{id}/bridge` | ライブの橋渡し状態。個体 ID ごとに `provider`、`event_id`、`state`（`waiting` / `running`）。該当なしは空オブジェクト |
 | `/api/projects/{id}/events?after=0` | v1 イベント配列と `next_cursor` |
 | `/api/projects/{id}/events/stream?after=0` | v1 イベントの SSE |
 | `/api/agents/{id}`、`/api/tasks/{id}`、`/api/runs/{id}` | ID、プロジェクト、保存済み `record`、関連 `events` |
@@ -66,6 +67,70 @@ python -m backend serve --db demo.db --port 8765
   "openapi": "3.1.0",
   "info": {"title": "AI Dev Colony API", "version": "1.0.0"},
   "paths": {
+      "/api/projects/{id}/bridge": {
+        "get": {
+          "summary": "Bridge Activity",
+          "operationId": "bridge_activity_api_projects__id__bridge_get",
+          "parameters": [
+            {
+              "name": "id",
+              "in": "path",
+              "required": true,
+              "schema": {
+                "type": "string",
+                "minLength": 1,
+                "title": "Id"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "description": "Successful Response",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "$ref": "#/components/schemas/Activity"
+                    },
+                    "title": "Response Bridge Activity Api Projects  Id  Bridge Get"
+                  }
+                }
+              }
+            },
+            "503": {
+              "description": "Event store unavailable.",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            },
+            "404": {
+              "description": "Project or entity not found.",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            },
+            "422": {
+              "description": "Request validation failed.",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/InvalidRequest"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
     "/api/projects/{id}/snapshot/ui": {
       "get": {
         "summary": "Ui Snapshot",
@@ -636,6 +701,38 @@ python -m backend serve --db demo.db --port 8765
   },
   "components": {
     "schemas": {
+      "Activity": {
+        "properties": {
+          "provider": {
+            "type": "string",
+            "enum": [
+              "codex-bridge",
+              "claude-bridge"
+            ],
+            "title": "Provider"
+          },
+          "event_id": {
+            "type": "string",
+            "title": "Event Id"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "waiting",
+              "running"
+            ],
+            "title": "State"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "provider",
+          "event_id",
+          "state"
+        ],
+        "title": "Activity"
+      },
       "AgentView": {
         "properties": {
           "event_id": {

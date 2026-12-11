@@ -193,7 +193,8 @@ def _update_agent(agent: AgentView, event: Event) -> None:
             if status.lower() in _LOUNGE_STATUSES:
                 room = Room.LOUNGE
 
-    if kind in (EventType.AGENT_CREATED, EventType.TOOL_COMPLETED, EventType.TASK_REVIEW_COMPLETED):
+    if (kind in (EventType.AGENT_CREATED, EventType.TOOL_COMPLETED, EventType.TASK_REVIEW_COMPLETED)
+            or (kind == EventType.TOOL_STARTED and "bridge_request_key" in payload)):
         for field in ("provider", "model", "session_ref"):
             if value := _text(payload.get(field)):
                 setattr(agent, field, _fact(event, value))
