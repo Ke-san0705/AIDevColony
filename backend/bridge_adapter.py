@@ -32,6 +32,10 @@ MAX_DIFF_BYTES = 16_384
 MAX_RESULT_BYTES = 128 * 1024
 
 
+def bridge_key(operation: str, task_id: str, attempt: int) -> str:
+    return sha256(json.dumps([operation, task_id, attempt]).encode()).hexdigest()
+
+
 class BridgeError(RuntimeError):
     """The bridge returned an unusable response."""
 
@@ -148,6 +152,34 @@ def validate_patch(value: PatchValue, allowed_paths: tuple[str, ...]) -> None:
         raise BridgeError("bridge diff does not match changed_files")
 
 
+def validate_result(
+    raw: bytes, request: dict, expected: type[ProposalValue | PatchValue | ReviewValue],
+    allowed_paths: tuple[str, ...],
+) -> BridgeResult:
+    try:
+        if len(raw) > MAX_RESULT_BYTES:
+            raise BridgeError("bridge result exceeds size limit")
+        result = BridgeResult.model_validate_json(raw)
+    except ValidationError:
+        raise BridgeError("invalid bridge result schema") from None
+    if (
+        str(result.request_id) != request["request_id"]
+        or result.idempotency_key != request["idempotency_key"]
+        or result.provider != request["provider"]
+        or not any(item and item.strip() for item in (result.model, result.session_ref))
+        or result.completed_at < datetime.fromisoformat(request["created_at"])
+    ):
+        raise BridgeError("bridge result metadata does not match the request")
+    if result.status == "ok":
+        if not isinstance(result.value, expected):
+            raise BridgeError("unexpected bridge result value")
+        if isinstance(result.value, PatchValue):
+            validate_patch(result.value, allowed_paths)
+    elif result.value is not None:
+        raise BridgeError("bridge error value must be null")
+    return result
+
+
 class BridgeAdapter:
     def __init__(
         self, queue: Path, provider: BridgeProvider, *, allowed_paths: tuple[str, ...],
@@ -176,7 +208,7 @@ class BridgeAdapter:
             yield
 
     def _request(self, operation, agent_id, task_id, attempt, payload, now, deadline):
-        key = sha256(json.dumps([operation, task_id, attempt]).encode()).hexdigest()
+        key = bridge_key(operation, task_id, attempt)
         record = self.queue / "done" / f".request-{key}.json"
         pending = self.queue / "done" / f".pending-{key}.json"
         # Keep the request identity after the runner moves or archives its
@@ -229,7 +261,7 @@ class BridgeAdapter:
                     except OSError:
                         raise BridgeError("invalid bridge result file") from None
                 if raw is not None:
-                    result = self._validate(raw, request, expected)
+                    result = validate_result(raw, request, expected, self.allowed_paths)
                     if max(result.completed_at.timestamp(), modified) >= deadline.timestamp():
                         raise ProviderTimeout("bridge result arrived after the deadline")
                     if not accepted_path.exists():
@@ -241,30 +273,6 @@ class BridgeAdapter:
             sleep(max(0, delay))
         if result.status == "error":
             raise BridgeError("bridge execution failed")
-        return result
-
-    def _validate(self, raw, request, expected):
-        try:
-            if len(raw) > MAX_RESULT_BYTES:
-                raise BridgeError("bridge result exceeds size limit")
-            result = BridgeResult.model_validate_json(raw)
-        except ValidationError:
-            raise BridgeError("invalid bridge result schema") from None
-        if (
-            str(result.request_id) != request["request_id"]
-            or result.idempotency_key != request["idempotency_key"]
-            or result.provider != request["provider"]
-            or not any(item and item.strip() for item in (result.model, result.session_ref))
-            or result.completed_at < datetime.fromisoformat(request["created_at"])
-        ):
-            raise BridgeError("bridge result metadata does not match the request")
-        if result.status == "ok":
-            if not isinstance(result.value, expected):
-                raise BridgeError("unexpected bridge result value")
-            if isinstance(result.value, PatchValue):
-                validate_patch(result.value, self.allowed_paths)
-        elif result.value is not None:
-            raise BridgeError("bridge error value must be null")
         return result
 
     @staticmethod

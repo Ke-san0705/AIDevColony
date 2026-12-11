@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { PointerEvent } from 'react';
-import { roomLabels } from './colony';
-import type { Agent } from './colony';
+import { agentBridgeState, roomLabels } from './colony';
+import type { Agent, BridgeStates } from './colony';
 import { drawOffice, officeBounds } from './isometricOffice';
 import { officeRooms, project } from './officeLayout';
 import type { Point } from './officeLayout';
@@ -22,6 +22,7 @@ type HitTarget = { id: string; center: Point; bounds: Bounds };
 
 type Props = {
   agents: Record<string, Agent>;
+  bridgeStates: BridgeStates;
   activities: ReadonlyMap<string, OfficeActivity>;
   selected: string | undefined;
   select: (id: string) => void;
@@ -31,7 +32,7 @@ type Props = {
   loading: boolean;
 };
 
-export function ColonyMap({ agents, activities, selected, select, stale, organization, revision, loading }: Props) {
+export function ColonyMap({ agents, activities, bridgeStates, selected, select, stale, organization, revision, loading }: Props) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const sceneryCache = useRef<HTMLCanvasElement>(null);
   const drag = useRef<{ x: number; y: number; moved: boolean } | null>(null);
@@ -258,18 +259,22 @@ export function ColonyMap({ agents, activities, selected, select, stale, organiz
       <h3 id="roster-title">AI一覧</h3>
       {!Object.keys(agents).length && <p className="muted">個体の記録なし</p>}
       <ul>
-        {Object.entries(agents).map(([id, agent]) =>
-          <li key={id}>
+        {Object.entries(agents).map(([id, agent]) => {
+          const bridge = agentBridgeState(id, agent, bridgeStates);
+          return <li key={id}>
             <button type="button" aria-pressed={id === selected} onClick={() => select(id)}>
               <span className="agent-name"><span className="agent-tone" aria-hidden="true"
                 style={{ backgroundColor: tones.get(id) }} />{id}</span>
               <span className="agent-facts">
                 <span><b>役割</b> {agent.role?.value ?? '記録なし'}</span>
-                <span><b>状態</b> {characterState(agent, stale, organizationState).label}</span>
+                <span><b>状態</b> {bridge === 'waiting' ? '橋渡し待ち' : bridge === 'running' ? '橋渡し実行中'
+                  : characterState(agent, stale, organizationState).label}</span>
                 <span><b>居場所</b> {roomLabels[destinations.get(id)!.room]}</span>
+                {agent.provider?.value && <span className="agent-provider"><b>Provider</b> {agent.provider.value}</span>}
               </span>
             </button>
-          </li>)}
+          </li>;
+        })}
       </ul>
     </section>
   </>;

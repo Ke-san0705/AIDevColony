@@ -13,6 +13,7 @@ export type Agent = {
   status: Fact<string> | null;
   role: Fact<string | null> | null;
   model: Fact<string> | null;
+  provider?: Fact<string> | null;
   usage: Fact<Record<string, unknown>>[];
   task_ids: Fact<string>[];
 };
@@ -75,6 +76,54 @@ export async function get<T>(url: string, signal: AbortSignal): Promise<T> {
   const response = await fetch(url, { signal, cache: 'no-store' });
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
   return response.json();
+}
+
+export type BridgeActivity = {
+  provider: 'codex-bridge' | 'claude-bridge';
+  event_id: string;
+  state: 'waiting' | 'running';
+};
+export type BridgeStates = Record<string, BridgeActivity>;
+
+const noBridgeStates: BridgeStates = {};
+export function useBridgeStates(projectId: string | undefined, enabled: boolean) {
+  const [states, setStates] = useState(noBridgeStates);
+  useEffect(() => {
+    if (!enabled || !projectId) return;
+    const controller = new AbortController();
+    const url = '/api/projects/' + encodeURIComponent(projectId) + '/bridge';
+    let timer: number;
+    let expires: number;
+
+    async function poll() {
+      try {
+        const current = await get<BridgeStates>(url, controller.signal);
+        if (controller.signal.aborted) return;
+        setStates(current);
+        window.clearTimeout(expires);
+        expires = window.setTimeout(() => setStates(noBridgeStates), 2500);
+      } catch {
+        if (!controller.signal.aborted) setStates(noBridgeStates);
+      }
+      if (!controller.signal.aborted) timer = window.setTimeout(poll, 1000);
+    }
+
+    void poll();
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+      window.clearTimeout(expires);
+      setStates(noBridgeStates);
+    };
+  }, [projectId, enabled]);
+
+  return enabled ? states : noBridgeStates;
+}
+
+export function agentBridgeState(id: string, agent: Agent, states: BridgeStates) {
+  const activity = Object.hasOwn(states, id) ? states[id] : undefined;
+  if (activity && agent.provider?.event_id === activity.event_id &&
+      agent.provider.value === activity.provider) return activity.state;
 }
 
 export type Connection = 'connecting' | 'connected' | 'disconnected';

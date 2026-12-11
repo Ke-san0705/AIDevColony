@@ -36,3 +36,19 @@ test('requires work evidence in the projected room and drops it after completion
     expect(resolve([start], 'stopped')).toBe('sleep');
   }
 });
+
+test('bridge work requires a current running confirmation for the same tool event', () => {
+  const start = event(1, 'tool.started');
+  start.payload = { provider: 'codex-bridge', bridge_request_key: 'key' };
+  const agent: Agent = { room: fact<Room>('development', start.event_id), status: null,
+    role: null, model: null, provider: fact('codex-bridge', start.event_id), task_ids: [], usage: [] };
+  const state = { provider: 'codex-bridge', event_id: start.event_id } as const;
+  const resolve = (bridge: Parameters<typeof officeActivities>[5], events = [start]) =>
+    officeActivities({ worker: agent }, events, undefined, 'running', false, bridge).get('worker');
+
+  expect(resolve(undefined)).toBeUndefined();
+  expect(resolve({ worker: { ...state, state: 'waiting' } })).toBeUndefined();
+  expect(resolve({ worker: { ...state, state: 'running', event_id: 'old' } })).toBeUndefined();
+  expect(resolve({ worker: { ...state, state: 'running' } })).toBe('development');
+  expect(resolve({ worker: { ...state, state: 'running' } }, [start, event(2, 'tool.completed')])).toBeUndefined();
+});

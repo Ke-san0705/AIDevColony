@@ -2,7 +2,7 @@ import { useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { officeActivities } from './officeActivity';
 import { ColonyMap } from './ColonyMap';
-import { statusLabel, time, useColony } from './colony';
+import { statusLabel, time, useBridgeStates, useColony } from './colony';
 import { AgentDetails, Discussions, githubRepository } from './Details';
 import { Timeline, useReplay } from './Timeline';
 import './style.css';
@@ -63,8 +63,13 @@ function App() {
   const agent = Object.hasOwn(agents, selected) ? agents[selected] : undefined;
   const stale = !replaying && connection === 'disconnected';
   const organization = view?.organization_state?.value;
+  const bridgeStates = useBridgeStates(project?.project_id, !replaying && connection === 'connected' &&
+    view?.mode?.value === 'live' && Object.values(agents).some(item =>
+      item.provider?.value === 'codex-bridge' || item.provider?.value === 'claude-bridge') &&
+    (!organization || organization.toLowerCase() === 'running'));
   const activities = useMemo(() => officeActivities(agents, events, view?.tasks, organization?.toLowerCase(),
-    !replaying && connection !== 'connected'), [agents, events, view?.tasks, organization, replaying, connection]);
+    !replaying && connection !== 'connected', bridgeStates),
+    [agents, events, view?.tasks, organization, replaying, connection, bridgeStates]);
   const status = organization && organization.toLowerCase() !== 'running'
     ? organization : view?.activity_state?.value ?? organization ?? (replaying ? undefined : project?.state);
   const demo = view?.mode?.value === 'demo' ||
@@ -102,7 +107,7 @@ function App() {
             <h2 id="map-title">コロニーマップ</h2>
             <div className="heading-actions">{badge}</div>
           </div>
-          <ColonyMap agents={agents} activities={activities} selected={agent ? selected : ''} select={select} stale={stale}
+          <ColonyMap agents={agents} activities={activities} bridgeStates={bridgeStates} selected={agent ? selected : ''} select={select} stale={stale}
             organization={organization} revision={replay.revision} loading={!view} />
         </section>
         <aside className="sidebar">

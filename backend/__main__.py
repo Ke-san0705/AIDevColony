@@ -93,6 +93,7 @@ def main() -> int:
     discover.add_argument("--evidence", type=Path, required=True, help="new directory for the fixture Git history")
     serve = commands.add_parser("serve", help="serve the local read-only API")
     serve.add_argument("--db", type=Path, required=True)
+    serve.add_argument("--bridge-dir", type=Path, help="queue directory (default: bridge beside --db)")
     serve.add_argument("--port", type=int, default=8765)
     args = parser.parse_args()
     if args.command == "tick" and args.db is None and args.state_remote is None:
@@ -106,7 +107,7 @@ def main() -> int:
 
         from backend.api import create_app
 
-        uvicorn.run(create_app(args.db), host="127.0.0.1", port=args.port, proxy_headers=False)
+        uvicorn.run(create_app(args.db, args.bridge_dir), host="127.0.0.1", port=args.port, proxy_headers=False)
         return 0
 
     mode = LIVE_MODE if args.command in {"live-sessions", "live-discover"} else DEMO_MODE
