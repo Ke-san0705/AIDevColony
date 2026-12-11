@@ -1079,3 +1079,55 @@ def test_ac10_untrusted_inputs_through_container_verification(tmp_path, live_pol
     print("AC-10: real candidate exits 1/0; host probes passed; no integration approved")
     print("AC-10: denial audit unchanged; secret and Git state unchanged; 6 clones removed")
     print("AC-10: unavailable isolation BLOCKED before provider and integration")
+
+
+@pytest.mark.parametrize("independent", [True, False])
+def test_bridge_discovery_keeps_trusted_verification_and_session_gate(
+    tmp_path, live_policy, monkeypatch, independent,
+):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from test_bridge_adapter import claim, respond
+
+    monkeypatch.setattr(discovery, "GeminiAdapter", ScriptedGemini)
+    db = tmp_path / "run.db"
+    evidence = tmp_path / "evidence"
+    queue = tmp_path / "bridge"
+    store = EventStore(db, reduce_tick)
+    policy = live_policy.model_copy(update={"max_rework_attempts": 0, "max_tick_seconds": 8})
+    adapters = discovery.DiscoveryAdapters(implementer="codex-bridge", reviewer="claude-bridge")
+
+    with ThreadPoolExecutor() as executor:
+        result = executor.submit(discovery.run_discovery, store, policy, evidence, adapters=adapters,
+                                 delivery_id="mixed-bridge")
+        for path in (discovery.PATHS if independent else discovery.PATHS[:1]):
+            request = claim(queue)
+            assert request["provider"] == "codex-bridge"
+            assert request["payload"]["allowed_paths"] == [path]
+            base = (evidence / path).read_text()
+            if path == discovery.SOURCE_PATH:
+                updated = base.replace("age > 18", "age >= 18")
+            else:
+                updated = base.replace("\n]", ',\n  ["double", -2, -4],\n  ["double", 3, 6]\n]')
+            patch = patch_for(path, base, updated)
+            respond(queue, request, {"diff": patch.diff, "changed_files": [path]}, session_ref="worker-ref")
+            review = claim(queue)
+            assert review["provider"] == "claude-bridge"
+            assert set(review["payload"]) == {"task_id", "diff", "criteria"}
+            respond(queue, review, {"verdict": "approved", "summary": "Reviewed."},
+                    session_ref="reviewer-ref" if independent else "worker-ref")
+        outcome = result.result(timeout=10)
+
+    assert outcome["completed"] == (["adult-boundary", "double-coverage"] if independent else [])
+    events = events_for(db, "mixed-bridge")
+    bridge_calls = [payload for kind, _, payload in events if kind == "tool.completed"
+                    and payload.get("provider", "").endswith("-bridge")]
+    assert [payload["provider"] for payload in bridge_calls[:2]] == ["codex-bridge", "claude-bridge"]
+    assert bridge_calls[0]["session_ref"] == "worker-ref"
+    assert bridge_calls[0]["model"] == "test-model"
+    assert bridge_calls[0]["usage"]["cost_usd"] == "unknown"
+    assert any(kind == "verification.completed" and payload["stage"] == "candidate"
+               and payload["passed"] for kind, _, payload in events)
+    assert any(kind == "integration.completed" and payload["decision"] == (
+        "approved" if independent else "rejected"
+    ) for kind, _, payload in events)

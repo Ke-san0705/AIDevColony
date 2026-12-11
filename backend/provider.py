@@ -58,6 +58,8 @@ class ProviderResult[T]:
     value: T
     usage: Usage
     model: str | None = None
+    provider: str | None = None
+    session_ref: str | None = None
 
 
 class ProviderAdapter(Protocol):

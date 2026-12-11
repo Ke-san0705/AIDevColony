@@ -15,8 +15,10 @@ from hashlib import sha256
 from pathlib import Path
 from tempfile import mkdtemp
 from time import monotonic, sleep
+from typing import Literal
 from uuid import uuid4
 
+from backend.bridge_adapter import BRIDGE_PROVIDERS, BridgeAdapter, BridgeError, BridgeProvider
 from backend.demo import BRANCH, REPOSITORY, ROOT, SOURCE_PATH, usage_payload
 from backend.event_store import EventStore
 from backend.events import Event, EventDraft, EventType, JsonValue
@@ -230,9 +232,31 @@ def apply_candidate(root: Path, patch: Patch, finding: Finding, policy: PolicyCo
     return read_candidate(root)
 
 
+@dataclass(frozen=True)
+class DiscoveryAdapters:
+    """Explicit assignments for local fixture discovery."""
+
+    planner: BridgeProvider | Literal["gemini"] = "gemini"
+    implementer: BridgeProvider | Literal["gemini"] = "gemini"
+    reviewer: BridgeProvider | Literal["gemini"] = "gemini"
+    queue: Path | None = None
+
+    def create(self, database: Path, paths: tuple[str, ...]) -> dict[str, BridgeAdapter]:
+        return {
+            role: BridgeAdapter(self.queue or database.resolve().parent / "bridge", provider,
+                                allowed_paths=paths)
+            for role in ("planner", "implementer", "reviewer")
+            if (provider := getattr(self, role)) in BRIDGE_PROVIDERS
+        }
+
+    @property
+    def enabled(self) -> bool:
+        return any(provider != "gemini" for provider in (self.planner, self.implementer, self.reviewer))
+
+
 def run_discovery(
     store: EventStore, policy: PolicyConfig, evidence: Path, *, delivery_id: str | None = None,
-    scenario: str = "default",
+    scenario: str = "default", adapters: DiscoveryAdapters = DiscoveryAdapters(),
 ) -> dict[str, JsonValue]:
     """Dispatch at most once per delivery in this database, including after interruption."""
     if delivery_id is None:
@@ -243,6 +267,8 @@ def run_discovery(
         raise PolicyDenied("discovery requires live mode and sufficient agents")
     if scenario not in ("default", AC03_SCENARIO, COMPARISON_SCENARIO):
         raise ValueError("unknown discovery scenario")
+    if adapters.enabled and scenario != "default":
+        raise ValueError("bridge adapters require default fixture discovery")
     ac03 = scenario == AC03_SCENARIO
     comparison = scenario == COMPARISON_SCENARIO
     if ac03 and (policy.max_rework_attempts < 1 or
@@ -285,13 +311,17 @@ def run_discovery(
         )
 
     try:
-        result = _discover(store, policy, evidence, operation, goal, delivery_id, ac03=ac03, comparison=comparison)
+        result = _discover(store, policy, evidence, operation, goal, delivery_id,
+                           ac03=ac03, comparison=comparison, adapters=adapters)
     except (BudgetExceeded, ExecutionStopped) as error:
         result = {"mode": "live", "correlation_id": delivery_id, "status": "waiting",
                   "reason": str(error)}
     except ProviderTimeout:
         result = {"mode": "live", "correlation_id": delivery_id, "status": "stopped",
                   "reason": "provider_or_tick_timeout"}
+    except BridgeError:
+        result = {"mode": "live", "correlation_id": delivery_id, "status": "stopped",
+                  "reason": "bridge_result_rejected"}
     except GeminiError as error:
         if not ac03:
             raise
@@ -372,7 +402,7 @@ def record_comparison(emit, base_sha: str, trials: list[Trial], selected: Trial 
 
 def _discover(
     store: EventStore, policy: PolicyConfig, evidence: Path, operation: Operation,
-    goal: str, correlation_id: str, *, ac03: bool, comparison: bool,
+    goal: str, correlation_id: str, *, ac03: bool, comparison: bool, adapters: DiscoveryAdapters,
 ) -> dict[str, JsonValue]:
     # Isolate coverage from the unrelated adult-boundary failure in the demo.
     baseline = (SOURCES[1], BASELINE_CASES) if ac03 or comparison else read_candidate(ROOT)
@@ -418,6 +448,7 @@ def _discover(
                 raise ProviderTimeout("discovery tick deadline reached")
             return seconds
 
+        bridge_task = f"{finding.key}:{sha256(correlation_id.encode()).hexdigest()}"
         group_id = str(uuid4()) if comparison else None
 
         def emit(kind, payload, session=None) -> Event:
@@ -430,16 +461,47 @@ def _discover(
                 mode="live", source="discovery", payload=payload,
             ))
 
-        def call(session, name, *args, audit=None, **kwargs):
-            result = getattr(GeminiAdapter(session), name)(
-                session.agent_id, *args, timeout_seconds=remaining(), **kwargs,
-            )
+        def call(session, name, *args, audit=None, attempt=1, **kwargs):
+            role = {"propose": "planner", "implement": "implementer", "review": "reviewer"}[name]
+            bridge = bridges.get(role)
+            if bridge is None:
+                result = getattr(GeminiAdapter(session), name)(
+                    session.agent_id, *args, timeout_seconds=remaining(), **kwargs,
+                )
+                provider, session_ref = "gemini", session.session_ref
+            else:
+                # Only trusted fixture criteria enter the queue. Gemini output
+                # and the implementer's internal context stay outside it.
+                if name == "propose":
+                    args = (f"{GOAL} {finding.criterion}",)
+                    options = {"task_id": bridge_task}
+                elif name == "implement":
+                    feedback = args[2]
+                    if feedback is not None:
+                        feedback = Review("changes_requested", "Revise the patch to meet the fixture criteria.")
+                    args = (bridge_task, base_sha, feedback)
+                    options = {"criteria": (finding.criterion,)}
+                else:
+                    args = (bridge_task, args[1])
+                    options = {"criteria": (finding.criterion,)}
+                    fields = {"task_id": bridge_task, "diff": args[1].diff,
+                              "criteria": [finding.criterion]}
+                    audit = {
+                        "input_fields": list(fields),
+                        "input_sha256": sha256(json.dumps(
+                            fields, ensure_ascii=False, sort_keys=True,
+                        ).encode("utf-8")).hexdigest(),
+                    }
+                result = getattr(bridge, name)(
+                    session.agent_id, *args, timeout_seconds=remaining(), attempt=attempt, **options,
+                )
+                provider, session_ref = result.provider, result.session_ref
             emit(EventType.TOOL_COMPLETED, {
-                "operation": name, "provider": "gemini", "model": result.model,
-                "session_ref": session.session_ref, "usage": usage_payload(result.usage),
+                "operation": name, "provider": provider, "model": result.model,
+                "session_ref": session_ref, "usage": usage_payload(result.usage),
                 **(audit or {}),
             }, session)
-            return result.value
+            return result.value, session_ref, audit
 
         def verify(
             root: Path, attempt: int, *, stage: str = "candidate",
@@ -485,6 +547,7 @@ def _discover(
                 checkpoint_sequences.append(snapshot.sequence)
 
         try:
+            bridges = adapters.create(db_path, (finding.path,))
             recover_candidates(pool, emit, remaining)
             if base_sha is None:
                 base_sha = _initialize_evidence(evidence, baseline)
@@ -497,7 +560,7 @@ def _discover(
             emit(EventType.TASK_STATE_CHANGED, {"to": TaskState.RUNNING, "base_sha": base_sha}, worker)
             with candidate_worktree(pool, evidence, base_sha, emit, remaining) as root:
                 verify(root, 0, stage="baseline")
-            proposal = call(planner, "propose",
+            proposal, _, _ = call(planner, "propose",
                             f"{goal}\nObserved at {base_sha}: {finding.evidence}. "
                             f"Produce criteria for {finding.path}. {finding.criterion}")
             criteria = (finding.criterion, *proposal.criteria)
@@ -505,10 +568,13 @@ def _discover(
 
             def evaluate(root, attempt, worker, implementation_criteria, feedback, can_handoff, ref):
                 started = monotonic()
-                patch = call(worker, "implement", finding.key, base_file, feedback, criteria=(
-                    *implementation_criteria, f"The base is the full contents of {finding.path}. "
-                    f"Use that repository-relative path as the only changed file.",
-                ))
+                patch, implementer_session, _ = call(
+                    worker, "implement", finding.key, base_file, feedback, attempt=attempt,
+                    criteria=(
+                        *implementation_criteria, f"The base is the full contents of {finding.path}. "
+                        f"Use that repository-relative path as the only changed file.",
+                    ),
+                )
                 try:
                     candidate = apply_candidate(root, patch, finding, policy)
                 except (ValueError, KeyError, SyntaxError):
@@ -539,9 +605,9 @@ def _discover(
                     ).encode("utf-8")).hexdigest(),
                 }
                 try:
-                    review = call(
+                    review, reviewer_session, review_evidence = call(
                         reviewer, "review", finding.key, reviewed_patch, criteria=review_criteria,
-                        allow_handoff=can_handoff, audit=review_evidence,
+                        allow_handoff=can_handoff, audit=review_evidence, attempt=attempt,
                     )
                 except (GeminiError, ProviderTimeout) as error:
                     if not comparison:
@@ -549,12 +615,15 @@ def _discover(
                     return Trial(attempt, ref, verification, None, None, {}, type(error).__name__)
                 review_event = emit(EventType.TASK_REVIEW_COMPLETED, {
                     "verdict": review.verdict, "base_sha": base_sha, "head_sha": head_sha,
-                    "attempt": attempt, "session_ref": reviewer.session_ref, **review_evidence,
+                    "attempt": attempt, "session_ref": reviewer_session, **review_evidence,
                 }, reviewer)
-                eligible = integration_allowed(
-                    verification, review_event, run_id=run_id, task_id=finding.key,
-                    base_sha=base_sha, head_sha=head_sha, attempt=attempt,
-                    implementer_session=worker.session_ref, reviewer_session=reviewer.session_ref,
+                eligible = (
+                    implementer_session is not None and reviewer_session is not None
+                    and integration_allowed(
+                        verification, review_event, run_id=run_id, task_id=finding.key,
+                        base_sha=base_sha, head_sha=head_sha, attempt=attempt,
+                        implementer_session=implementer_session, reviewer_session=reviewer_session,
+                    )
                 )
                 metrics = {
                     "elapsed_seconds": monotonic() - started,
@@ -619,7 +688,8 @@ def _discover(
                         }, worker)
                     implementation_criteria = (AC03_FIRST_ATTEMPT,) if ac03 and attempt == 1 else criteria
                     can_handoff = (
-                        attempt <= retries and worker == implementer and policy.max_discussion_rounds > 0
+                        not bridges and attempt <= retries and worker == implementer
+                        and policy.max_discussion_rounds > 0
                     )
                     with candidate_worktree(pool, evidence, base_sha, emit, remaining) as root:
                         trial = evaluate(root, attempt, worker, implementation_criteria, feedback, can_handoff,

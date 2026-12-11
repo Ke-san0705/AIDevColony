@@ -297,3 +297,31 @@ COMMIT;
 | adc-state 公開（API ミラー方式） | 実施済み | 専用トークンの安全な登録が入力ページ検証と合わず不成立だったため、本人の承認（2026-12-11 01:19 JST）により運用側ミラーで公開を有効化。監視側スクリプトが DB の整合スナップショット（sqlite3 backup API、integrity ok）を取り、tip sidecar と adc-state 先端の一致を確認したうえで Git Data API（blob→tree→commit→ref 更新、force なし）で公開し、成功後に sidecar を更新する。不一致時は公開せず競合として報告し sidecar は書き換えない（旧 tick schedule 発火の検知も兼ねる）。製品本体の git 同期は未有効化のまま。初回公開は 2026-12-11 01:20 JST、tip def64019→018673ca（checkpoint sequence 52、state.sqlite3 blob a96c1765 で照合一致、親は旧 tip で fast-forward）。2回目実行は変化なしでスキップを確認。以後は1時間ごとの定期ジョブで実行し、失敗・競合時のみ報告する |
 | VM 置換後の復旧 | NOT_RUN | |
 | AC-07・AC-12 の継続確認 | 実施済み | 停止時の子回収・調停を実 worker で再観測。既存の受入判定（AC-07 PASS）は更新しない |
+
+### ローカル fixture の橋渡しキュー（P11-01）
+
+`live-discover` の既定は全役割 Gemini。既存の live 用ポリシーとローカル DB を指定し、
+implementer と reviewer を切り替える例は次のとおり。
+
+```sh
+python -m backend live-discover --db "$ADC_DB" --policy "$ADC_LIVE_POLICY" \
+  --evidence "$ADC_FIXTURE_EVIDENCE" \
+  --implementer-adapter codex-bridge --reviewer-adapter claude-bridge
+```
+
+各 `--<role>-adapter` に `gemini` を指定するか、省略するとその役割の橋渡しは無効になる。
+キューは DB の隣の `bridge/` に作成される。`--bridge-dir` で上書きできる。
+対象は既定シナリオのローカル fixture。橋渡しを使う場合も、統合には検証済みの
+コミットと実装・レビュー双方の異なる `session_ref` が必要。
+
+- 実行者は `requests/<request_id>.json` を `claimed/` に原子的に移してから処理する。
+  組織の停止・一時停止中と期限切れの依頼は claim しない。
+- `base` は `--evidence` で指定した fixture Git 履歴のコミット ID。
+  実装は `allowed_paths` の通常ファイルに対する UTF-8 の unified diff を返す。
+  diff は最大 16 KiB。
+- 結果は一時ファイルを rename して `results/<request_id>.json` に置く。
+  `completed_at` はタイムゾーン付き日時、`usage` は
+  `{"calls":1,"input_tokens":null,"output_tokens":null,"cost":"unknown"}` の形式。
+  エラー時は `status: "error"` と `value: null` を返す。
+- `done/` 内の隠しファイルと `result-*.json` はアダプターの再利用・監査用記録。
+  依頼や結果、モデル名・セッション識別子には秘密や個人情報を入れない。
