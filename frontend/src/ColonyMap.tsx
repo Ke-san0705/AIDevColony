@@ -5,7 +5,7 @@ import type { Agent } from './colony';
 import { drawOffice, officeBounds } from './isometricOffice';
 import { officeRooms, project } from './officeLayout';
 import type { Point } from './officeLayout';
-import { characterHalfWidth, characterState, drawCharacter, headHeight, placeCharacter, characterTone } from './officeCharacters';
+import { characterBounds, characterState, characterTones, drawCharacter, placeCharacter } from './officeCharacters';
 
 const point = { x: 0, y: 0 };
 const plaqueHeight = 22;
@@ -19,9 +19,10 @@ type Props = {
   selected: string | undefined;
   select: (id: string) => void;
   stale: boolean;
+  organization?: string;
 };
 
-export function ColonyMap({ agents, selected, select, stale }: Props) {
+export function ColonyMap({ agents, selected, select, stale, organization }: Props) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const drag = useRef<{ x: number; y: number; moved: boolean } | null>(null);
   const hitTargets = useRef<HitTarget[]>([]);
@@ -41,6 +42,8 @@ export function ColonyMap({ agents, selected, select, stale }: Props) {
     ...room,
     members: Object.entries(agents).filter(([, agent]) => agent.room.value === room.room),
   })), [agents]);
+
+  const tones = useMemo(() => characterTones(agents), [agents]);
 
   // The margin reserves space for labels that stay legible at mobile widths.
   const scale = Math.max(0, Math.min((size.width - 24) / officeBounds.width,
@@ -63,12 +66,11 @@ export function ColonyMap({ agents, selected, select, stale }: Props) {
 
     const screen = ({ x, y }: Point) => ({ x: originX + x * scale, y: originY + y * scale });
     const spriteSize = Math.max(0.64, scale);
-    const markers = layout.flatMap(room => room.members.map(([id, agent], index) => {
-      const state = characterState(agent, stale);
-      return {
-        id, state, tone: characterTone(agent), ...screen(placeCharacter(room, room.members.length, index)),
-      };
-    })).sort((a, b) => a.y - b.y);
+    const markers = layout.flatMap(room => room.members.map(([id, agent], index) => ({
+      id,
+      expression: characterState(agent, stale, organization).expression,
+      ...screen(placeCharacter(room, room.members.length, index)),
+    }))).sort((a, b) => a.y - b.y);
 
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, width, height);
@@ -95,20 +97,19 @@ export function ColonyMap({ agents, selected, select, stale }: Props) {
       ctx.fillText(label, center, y + plaqueHeight / 2);
     }
 
-    const targets = markers.map(({ id, x, y, state, tone }) => {
-      drawCharacter(ctx, { x, y }, spriteSize, state, state.working, tone, id === selected);
-      const top = y - (headHeight(state.working) + 8) * spriteSize;
-      const bottom = y + 4 * spriteSize;
-      const center = { x, y: (top + bottom) / 2 };
-      const halfWidth = Math.max(22, characterHalfWidth * spriteSize + 5);
-      const halfHeight = Math.max(22, bottom - center.y + 5);
+    const targets = markers.map(({ id, x, y, expression }) => {
+      drawCharacter(ctx, { x, y }, spriteSize, expression, tones.get(id)!, id === selected);
+      const { left, right, top, bottom } = characterBounds;
+      const center = { x, y: y + (top + bottom) / 2 * spriteSize };
+      const halfWidth = Math.max(22, (right - left) / 2 * spriteSize + 5);
+      const halfHeight = Math.max(22, (bottom - top) / 2 * spriteSize + 5);
       return { id, center, bounds: {
         left: x - halfWidth, right: x + halfWidth,
         top: center.y - halfHeight, bottom: center.y + halfHeight,
       } };
     });
     hitTargets.current = targets;
-  }, [layout, originX, originY, scale, selected, size, stale]);
+  }, [layout, organization, originX, originY, scale, selected, size, stale, tones]);
 
   function release(event: PointerEvent<HTMLCanvasElement>) {
     if (drag.current && !drag.current.moved) {

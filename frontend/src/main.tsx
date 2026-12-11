@@ -97,7 +97,8 @@ function App() {
             <h2 id="map-title">コロニーマップ</h2>
             <div className="heading-actions">{badge}</div>
           </div>
-          <ColonyMap agents={agents} selected={agent ? selected : ''} select={select} stale={stale} />
+          <ColonyMap agents={agents} selected={agent ? selected : ''} select={select} stale={stale}
+            organization={organization} />
         </section>
         <aside className="sidebar">
           {project && !replaying && <section className="panel" aria-labelledby="goal-title">
