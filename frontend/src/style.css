@@ -70,7 +70,6 @@ main { max-width: 1550px; margin: auto; padding: 18px clamp(12px, 4vw, 54px) 36p
 .map-canvas:active { cursor: grabbing; }
 .map-tools { border-top: 1px solid #304252; padding: 8px 12px; justify-content: space-between; }
 .map-tools label { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; max-width: 100%; }
-.motion-toggle { display: flex; align-items: center; min-height: 44px; font-size: 13px; cursor: pointer; }
 button, select { min-height: 44px; border: 1px solid #435b70; border-radius: 6px; background: #223244; color: inherit; font: inherit; }
 button { min-width: 44px; padding: 0 9px; cursor: pointer; }
 button:disabled, textarea:disabled { color: #aec0d3; background: #151f2b; cursor: default; }

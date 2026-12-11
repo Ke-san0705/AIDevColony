@@ -1,7 +1,7 @@
 import { statusLabel } from './colony';
 import type { Agent } from './colony';
-import type { OfficeRoom, Point, Workstation } from './isometricOffice';
-import { workstationPositions } from './isometricOffice';
+import type { OfficeRoom, Point } from './officeLayout';
+import { project } from './officeLayout';
 
 export function characterState(agent: Agent, stale: boolean) {
   const status = agent.status?.value.toLowerCase();
@@ -14,27 +14,32 @@ export function characterState(agent: Agent, stale: boolean) {
     label: unconfirmed ? '状態未確認' : statusLabel(agent.status?.value),
     working,
     unconfirmed,
-    hold: unconfirmed || warning || failure,
     mark: unconfirmed ? undefined : warning ? '#f4cb76' : failure ? '#ff9c98' : undefined,
   };
 }
 
-export function workstation(room: OfficeRoom, count: number, index: number, lit: boolean): Workstation {
-  const columns = Math.min(count, room.room === 'lounge' ? 8 : 3);
-  const rows = Math.ceil(count / columns);
-  const width = (room.width - 10) / columns;
-  const depth = 46 / rows;
-  const scale = Math.min(1, width / 35, depth / 50);
-  return {
-    x: room.x + 5 + (index % columns) * width + (width - 29 * scale) / 2,
-    y: room.y + 63 + Math.floor(index / columns) * depth,
-    scale, tone: room.tone, lit,
-  };
+export function characterTone(agent: Agent) {
+  switch (agent.role?.value) {
+    case 'plan':
+    case 'planner': return '#9cc7ed';
+    case 'implement':
+    case 'implementer': return '#82dbbe';
+    case 'review':
+    case 'reviewer': return '#ebd08b';
+    default: return '#aab8ca';
+  }
 }
 
-export function placeCharacter(station: Workstation, state: ReturnType<typeof characterState>, previous?: Point) {
-  const { seat, standby } = workstationPositions(station);
-  return state.hold && previous ? previous : state.working ? seat : standby;
+export function placeCharacter({ station }: OfficeRoom, count: number, index: number): Point {
+  const columns = Math.ceil(Math.sqrt(count));
+  const rows = Math.ceil(count / columns);
+  const row = Math.floor(index / columns);
+  const rowLength = Math.min(columns, count - row * columns);
+  const spacing = Math.min(17, 32 / Math.max(columns, rows));
+  return project(
+    station.x + (index % columns - (rowLength - 1) / 2) * spacing,
+    station.y + (row - (rows - 1) / 2) * spacing,
+  );
 }
 
 export const characterHalfWidth = 10;
@@ -77,7 +82,7 @@ export function drawCharacter(ctx: CanvasRenderingContext2D, point: Point, size:
     selected ? '#a6e2cc' : '#202b383d', selected ? outline : undefined);
   ctx.lineWidth = 1;
   if (working) {
-    // The monitor is in the negative y direction on the floor (upper right on screen).
+    // The seated pose faces toward the upper right.
     limb(0, -7, 7, 4, outline);
     limb(3, -6, 4, 6, outline);
     limb(-6, -15, 10, 11, shirt);

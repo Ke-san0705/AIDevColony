@@ -19,7 +19,6 @@ function App() {
   const events = replay.position ? timeline.slice(0, replay.position.index) : timeline;
   const repo = githubRepository(project?.repo_ref);
   const [selected, select] = useState('');
-  const [motion, setMotion] = useState(true);
   const [goalInput, setGoalInput] = useState('');
   const [sending, setSending] = useState(false);
   const [commandMessage, setCommandMessage] = useState('');
@@ -96,12 +95,9 @@ function App() {
         <section className="panel map-panel" aria-labelledby="map-title">
           <div className="panel-heading">
             <h2 id="map-title">コロニーマップ</h2>
-            <div className="heading-actions">{badge}
-              <label className="motion-toggle"><input type="checkbox" checked={!motion}
-                onChange={event => setMotion(!event.target.checked)} /> アニメーションを無効化</label>
-            </div>
+            <div className="heading-actions">{badge}</div>
           </div>
-          <ColonyMap agents={agents} selected={agent ? selected : ''} select={select} stale={stale} motion={motion && !stale && !replaying} />
+          <ColonyMap agents={agents} selected={agent ? selected : ''} select={select} stale={stale} />
         </section>
         <aside className="sidebar">
           {project && !replaying && <section className="panel" aria-labelledby="goal-title">
