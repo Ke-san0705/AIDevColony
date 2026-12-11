@@ -98,7 +98,7 @@ function App() {
             <div className="heading-actions">{badge}</div>
           </div>
           <ColonyMap agents={agents} selected={agent ? selected : ''} select={select} stale={stale}
-            organization={organization} />
+            organization={organization} revision={replay.revision} loading={!view} />
         </section>
         <aside className="sidebar">
           {project && !replaying && <section className="panel" aria-labelledby="goal-title">

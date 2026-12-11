@@ -9,6 +9,7 @@ export function useReplay(projectId: string | undefined, events: ColonyEvent[]) 
   const [position, setPosition] = useState<Position>();
   const [speed, setSpeed] = useState(1);
   const [frame, setFrame] = useState<View>();
+  const [revision, setRevision] = useState(0);
   const [retry, setRetry] = useState(0);
   const [failedCursor, setFailedCursor] = useState<number>();
   const cursor = position ? events[position.index - 1]?.sequence ?? 0 : undefined;
@@ -46,17 +47,22 @@ export function useReplay(projectId: string | undefined, events: ColonyEvent[]) 
   }, [view, position, speed]);
 
   return {
-    position, view, failed, speed, setSpeed,
+    position, view, failed, speed, setSpeed, revision,
     start: () => {
+      setRevision(value => value + 1);
       setFrame(undefined);
       setFailedCursor(undefined);
       setPosition({ index: 1, end: events.length, playing: false });
     },
-    stop: () => setPosition(undefined),
+    stop: () => {
+      setRevision(value => value + 1);
+      setPosition(undefined);
+    },
     seek: (index: number) => {
       if (!position) return;
       setFailedCursor(undefined);
       if (failed) setRetry(value => value + 1);
+      if (index !== position.index) setRevision(value => value + 1);
       setPosition({ ...position, index, playing: false });
     },
     toggle: () => {
@@ -64,6 +70,7 @@ export function useReplay(projectId: string | undefined, events: ColonyEvent[]) 
       setFailedCursor(undefined);
       if (failed) setRetry(value => value + 1);
       const index = !failed && position.index >= position.end ? 0 : position.index;
+      if (index !== position.index) setRevision(value => value + 1);
       setPosition({ ...position, index, playing: !position.playing });
     },
   };

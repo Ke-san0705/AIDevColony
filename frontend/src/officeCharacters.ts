@@ -1,7 +1,6 @@
 import { statusLabel } from './colony';
 import type { Agent } from './colony';
 import type { OfficeRoom, Point } from './officeLayout';
-import { project } from './officeLayout';
 
 type Expression = 'normal' | 'focused' | 'blocked' | 'failed' | 'sleeping';
 
@@ -65,10 +64,10 @@ export function placeCharacter({ station }: OfficeRoom, count: number, index: nu
   const row = Math.floor(index / columns);
   const rowLength = Math.min(columns, count - row * columns);
   const spacing = Math.min(17, 32 / Math.max(columns, rows));
-  return project(
-    station.x + (index % columns - (rowLength - 1) / 2) * spacing,
-    station.y + (row - (rows - 1) / 2) * spacing,
-  );
+  return {
+    x: station.x + (index % columns - (rowLength - 1) / 2) * spacing,
+    y: station.y + (row - (rows - 1) / 2) * spacing,
+  };
 }
 
 export const characterBounds = { left: -12, right: 12, top: -34, bottom: 5 };
@@ -88,7 +87,8 @@ const poses = {
 export type CharacterDirection = keyof typeof poses;
 
 export function drawCharacter(ctx: CanvasRenderingContext2D, point: Point, size: number,
-  expression: Expression, tone: string, selected: boolean, direction: CharacterDirection = 'se') {
+  expression: Expression, tone: string, selected: boolean, direction: CharacterDirection = 'se',
+  stride = 0, effort = 0, visibility = 1) {
   ctx.save();
   ctx.translate(point.x, point.y);
   ctx.scale(size, size);
@@ -126,12 +126,19 @@ export function drawCharacter(ctx: CanvasRenderingContext2D, point: Point, size:
   ctx.lineWidth = selected ? 2 : 1;
   ellipse(0, 0, selected ? 11 : 9, selected ? 4 : 2.5,
     selected ? '#a6e2cc' : '#202b383d', selected ? outline : undefined);
+  ctx.globalAlpha *= visibility;
+  const shrink = 0.14 + 0.86 * visibility;
+  ctx.scale(shrink, shrink);
+  const swing = Math.sin(stride) * effort;
+  const across = turn * swing * 3;
+  const lift = (profile ? 1 : 3) * swing;
   ctx.lineWidth = 1;
-  shape(-legGap - 2, -7, 4, 7, 2, '#dce5eb');
-  shape(legGap - 2, -7, 4, 7, 2, '#eef3f6');
-  if (!profile) shape(-10, -13, 5, 8, 2.5, tone);
+  shape(-legGap - 2 + across, -7 - Math.max(0, lift), 4, 7, 2, '#dce5eb');
+  shape(legGap - 2 - across, -7 + Math.min(0, lift), 4, 7, 2, '#eef3f6');
+  ctx.translate(0, -Math.abs(swing) * 1.8);
+  if (!profile) shape(-10 - across * 0.65, -13 + lift * 0.6, 5, 8, 2.5, tone);
   shape(-bodyWidth / 2, -17, bodyWidth, 13, 4, tone);
-  shape(profile ? -turn * 3 - 2.5 : 5, -13, 5, 8, 2.5, tone);
+  shape((profile ? -turn * 3 - 2.5 : 5) + across * 0.65, -13 - lift * 0.6, 5, 8, 2.5, tone);
   shape(headX - 9.5, headY - 9, 19, 18, 7, '#ffffff');
 
   if (face) {
