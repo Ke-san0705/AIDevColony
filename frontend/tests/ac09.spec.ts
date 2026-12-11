@@ -33,6 +33,9 @@ test(`AC-09 ${mode}: shows recorded facts, catches up, and reproduces the view`,
   await page.goto('/');
   const timeline = page.getByRole('region', { name: '時系列イベント' });
   const map = page.getByRole('region', { name: 'コロニーマップ' });
+  const agentRow = (id: string) => map.getByRole('button').filter({
+    has: page.getByText(id, { exact: true }),
+  });
   const details = page.getByRole('region', { name: '個体の詳細' });
   const conversations = page.getByRole('region', { name: '会話・意思決定' });
   const header = page.locator('header');
@@ -48,7 +51,7 @@ test(`AC-09 ${mode}: shows recorded facts, catches up, and reproduces the view`,
   const initialAgent = original.find(event =>
     event.type === 'tool.completed' && event.payload.operation === 'propose',
   )!;
-  await map.getByLabel('個体を選択').selectOption(initialAgent.agent_id!);
+  await agentRow(initialAgent.agent_id!).click();
   const sync = header.locator('dd').last();
   const lastSync = await sync.innerText();
 
@@ -104,7 +107,7 @@ test(`AC-09 ${mode}: shows recorded facts, catches up, and reproduces the view`,
   async function assertRecordedView() {
     await expect(cursor(last.sequence)).toBeVisible();
     await expect(header).toContainText(live ? 'SUCCEEDED' : '待機 (WAITING)');
-    await map.getByLabel('個体を選択').selectOption(review.agent_id!);
+    await agentRow(review.agent_id!).click();
     await expect(details.locator('[data-room]')).toHaveText('検証室');
     await expect(details.locator('.details code')).toHaveText(review.event_id);
     const status = events.findLast(event =>
@@ -161,7 +164,7 @@ test(`AC-09 ${mode}: shows recorded facts, catches up, and reproduces the view`,
     const message = messages[0];
     await seek.fill(String(events.indexOf(message) + 1));
     await expect(cursor(message.sequence)).toBeVisible();
-    await map.getByLabel('個体を選択').selectOption(message.agent_id!);
+    await agentRow(message.agent_id!).click();
     await expect(details.locator('[data-room]')).toHaveText('会議室');
     await expect(details.locator('.details code')).toHaveText(message.event_id);
     await expect(conversations.getByText(message.event_id, { exact: true })).toBeVisible();
@@ -207,9 +210,15 @@ test(`AC-09 ${mode}: shows recorded facts, catches up, and reproduces the view`,
     async function tapShirt({ id, rgb }: (typeof colors)[number]) {
       await expect.poll(() => shirtPosition(rgb), { message: id }).not.toBeNull();
       await canvas.tap({ position: (await shirtPosition(rgb))! });
-      await expect(map.getByLabel('個体を選択')).toHaveValue(id);
+      await expect(agentRow(id)).toHaveAttribute('aria-pressed', 'true');
     }
-    for (const character of colors) await tapShirt(character);
+    for (const character of colors) {
+      await tapShirt(character);
+      await expect(agentRow(character.id).locator('.agent-tone')).toHaveCSS(
+        'background-color', 'rgb(' + character.rgb.join(', ') + ')');
+      expect((await agentRow(character.id).boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(375);
     await map.getByRole('button', { name: '拡大', exact: true }).click();
     const box = (await canvas.boundingBox())!;
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
@@ -219,6 +228,34 @@ test(`AC-09 ${mode}: shows recorded facts, catches up, and reproduces the view`,
     await tapShirt(colors[0]);
     await map.getByRole('button', { name: '表示位置と倍率をリセット' }).click();
     await expect(map.getByRole('button', { name: '表示位置と倍率をリセット' })).toHaveText('100%');
+  }
+
+  if (!live) {
+    const start = events.find(event => event.type === 'tool.started' && event.payload.operation === 'implement')!;
+    const end = events.find(event => event.type === 'tool.completed' &&
+      event.agent_id === start.agent_id && event.sequence > start.sequence)!;
+    const pixels = () => canvas.evaluate(node => node.toDataURL());
+    const toggle = map.getByRole('button', { name: 'アニメーションを無効化' });
+    await seek.fill(String(events.indexOf(start) + 1));
+    await expect(cursor(start.sequence)).toBeVisible();
+    await expect(agentRow(start.agent_id!)).toContainText('開発室');
+    const reduced = await pixels();
+    await page.waitForTimeout(250);
+    expect(await pixels()).toBe(reduced);
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await expect(toggle).toBeEnabled();
+    const working = await pixels();
+    await expect.poll(pixels).not.toBe(working);
+    await toggle.click();
+    const disabled = await pixels();
+    await page.waitForTimeout(250);
+    expect(await pixels()).toBe(disabled);
+    await toggle.click();
+    await seek.fill(String(events.indexOf(end) + 1));
+    await expect(cursor(end.sequence)).toBeVisible();
+    const completed = await pixels();
+    await page.waitForTimeout(250);
+    expect(await pixels()).toBe(completed);
   }
 
   const manifest = info.outputPath('event-ids.json');

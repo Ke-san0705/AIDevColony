@@ -1,5 +1,6 @@
-import { useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
+import { officeActivities } from './officeActivity';
 import { ColonyMap } from './ColonyMap';
 import { statusLabel, time, useColony } from './colony';
 import { AgentDetails, Discussions, githubRepository } from './Details';
@@ -16,7 +17,9 @@ function App() {
   const replay = useReplay(project?.project_id, timeline);
   const replaying = !!replay.position;
   const view = replaying ? replay.view : liveView;
-  const events = replay.position ? timeline.slice(0, replay.position.index) : timeline;
+  const replayIndex = replay.position?.index;
+  const events = useMemo(() => replayIndex === undefined ? timeline : timeline.slice(0, replayIndex),
+    [replayIndex, timeline]);
   const repo = githubRepository(project?.repo_ref);
   const [selected, select] = useState('');
   const [goalInput, setGoalInput] = useState('');
@@ -60,6 +63,8 @@ function App() {
   const agent = Object.hasOwn(agents, selected) ? agents[selected] : undefined;
   const stale = !replaying && connection === 'disconnected';
   const organization = view?.organization_state?.value;
+  const activities = useMemo(() => officeActivities(agents, events, view?.tasks, organization?.toLowerCase(),
+    !replaying && connection !== 'connected'), [agents, events, view?.tasks, organization, replaying, connection]);
   const status = organization && organization.toLowerCase() !== 'running'
     ? organization : view?.activity_state?.value ?? organization ?? (replaying ? undefined : project?.state);
   const demo = view?.mode?.value === 'demo' ||
@@ -97,7 +102,7 @@ function App() {
             <h2 id="map-title">コロニーマップ</h2>
             <div className="heading-actions">{badge}</div>
           </div>
-          <ColonyMap agents={agents} selected={agent ? selected : ''} select={select} stale={stale}
+          <ColonyMap agents={agents} activities={activities} selected={agent ? selected : ''} select={select} stale={stale}
             organization={organization} revision={replay.revision} loading={!view} />
         </section>
         <aside className="sidebar">

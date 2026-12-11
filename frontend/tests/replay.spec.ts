@@ -13,7 +13,7 @@ test('filters events by individual, task, and type and shows recorded details', 
   await expect(rows).toHaveCount(1);
   await expect(rows.first()).toContainText('event-8');
 
-  await page.getByLabel('個体を選択').selectOption('worker');
+  await page.getByRole('button', { name: /^worker / }).click();
   const details = page.getByRole('region', { name: '個体の詳細' });
   await expect(details.getByText('implement', { exact: true })).toBeVisible();
   await expect(details.getByText('task-a', { exact: true }).first()).toBeVisible();
@@ -45,7 +45,7 @@ test('seeks and replays projected WAITING at the selected speed using only reads
   await page.goto('/');
   const timeline = page.getByRole('region', { name: '時系列イベント' });
   await expect(timeline.getByText('カーソル 8')).toBeVisible();
-  await page.getByLabel('個体を選択').selectOption('worker');
+  await page.getByRole('button', { name: /^worker / }).click();
   await timeline.getByRole('button', { name: 'リプレイを開く' }).click();
   await expect(timeline.getByText('カーソル 1')).toBeVisible();
   const controls = page.getByRole('group', { name: 'プロジェクト制御' });

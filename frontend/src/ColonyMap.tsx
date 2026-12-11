@@ -9,6 +9,8 @@ import { characterBounds, characterState, characterTones, drawCharacter, placeCh
 
 import { advanceTravelers, displayDestination, displayedPoint, transferPhase, updateTravelers } from './officeMovement';
 import type { Destination, Traveler } from './officeMovement';
+import { activityOffset, drawOfficeAction } from './officeActions';
+import type { OfficeActivity } from './officeActivity';
 import { drawTransfer } from './officeTransfer';
 
 const point = { x: 0, y: 0 };
@@ -20,6 +22,7 @@ type HitTarget = { id: string; center: Point; bounds: Bounds };
 
 type Props = {
   agents: Record<string, Agent>;
+  activities: ReadonlyMap<string, OfficeActivity>;
   selected: string | undefined;
   select: (id: string) => void;
   stale: boolean;
@@ -28,7 +31,7 @@ type Props = {
   loading: boolean;
 };
 
-export function ColonyMap({ agents, selected, select, stale, organization, revision, loading }: Props) {
+export function ColonyMap({ agents, activities, selected, select, stale, organization, revision, loading }: Props) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const sceneryCache = useRef<HTMLCanvasElement>(null);
   const drag = useRef<{ x: number; y: number; moved: boolean } | null>(null);
@@ -58,8 +61,7 @@ export function ColonyMap({ agents, selected, select, stale, organization, revis
   }, []);
 
   const organizationState = organization?.toLowerCase();
-  const paused = organizationState === 'paused';
-  const frozen = paused || stale;
+  const frozen = organizationState === 'paused' || organizationState === 'stale' || stale;
   const layout = useMemo(() => {
     const members = Object.entries(agents).map(([id, agent]) =>
       ({ id, ...displayDestination(agent, organizationState, stale) }));
@@ -74,6 +76,7 @@ export function ColonyMap({ agents, selected, select, stale, organization, revis
     }]))), [layout]);
 
   const tones = useMemo(() => characterTones(agents), [agents]);
+  const offsets = useMemo(() => new Map(Object.keys(agents).map(id => [id, activityOffset(id)])), [agents]);
 
   // The margin reserves space for labels that stay legible at mobile widths.
   const scale = Math.max(0, Math.min((size.width - 24) / officeBounds.width,
@@ -156,17 +159,26 @@ export function ColonyMap({ agents, selected, select, stale, organization, revis
         return { id, traveler, x: originX + projected.x * scale, y: originY + projected.y * scale };
       })
         .sort((a, b) => a.y - b.y);
+      let acting = false;
       hitTargets.current = markers.map(({ id, traveler, x, y }) => {
         const state = characterState(agents[id], stale, organizationState);
         const inTransit = traveler.walk || traveler.transfer;
-        const expression = inTransit && (state.expression === 'focused' || state.expression === 'sleeping')
-          ? 'normal' : state.expression;
+        const activity = showMotion && !frozen && !inTransit ? activities.get(id) : undefined;
         const phase = transferPhase(traveler);
         const effort = showMotion ? Math.min(1, (traveler.step?.speed ?? 0) / 0.08) : 0;
         const visibility = phase === undefined ? 1 : 1 - phase;
         const anchor = { x, y };
-        drawCharacter(ctx, anchor, spriteSize, expression, tones.get(id)!, id === selected,
-          traveler.direction, traveler.stride, effort, showMotion ? visibility : 1);
+        const tone = tones.get(id)!;
+        if (activity && (activity === traveler.destination.room ||
+          (traveler.destination.room === 'lounge' && (activity === 'rest' || activity === 'sleep')))) {
+          drawOfficeAction(ctx, anchor, spriteSize, activity, now / 1000, offsets.get(id)!, tone, id === selected);
+          acting = true;
+        } else {
+          const expression = state.expression === 'focused' || state.expression === 'sleeping'
+            ? 'normal' : state.expression;
+          drawCharacter(ctx, anchor, spriteSize, expression, tone, id === selected,
+            traveler.direction, traveler.stride, effort, showMotion ? visibility : 1);
+        }
         if (showMotion && phase !== undefined) drawTransfer(ctx, anchor, spriteSize, phase);
         const { left, right, top, bottom } = characterBounds;
         const center = { x, y: y + (top + bottom) / 2 * spriteSize };
@@ -177,12 +189,12 @@ export function ColonyMap({ agents, selected, select, stale, organization, revis
           top: center.y - halfHeight, bottom: center.y + halfHeight,
         } };
       });
-      if (moving) frame = requestAnimationFrame(render);
+      if (moving || acting) frame = requestAnimationFrame(render);
     };
     render(last);
     return () => cancelAnimationFrame(frame);
-  }, [agents, destinations, dpr, frozen, height, loading, organizationState,
-    originX, originY, revision, scale, selected, showMotion, stale, tones, width]);
+  }, [activities, agents, destinations, dpr, frozen, height, loading, organizationState,
+    offsets, originX, originY, revision, scale, selected, showMotion, stale, tones, width]);
 
   function release(event: PointerEvent<HTMLCanvasElement>) {
     if (drag.current && !drag.current.moved) {
@@ -234,11 +246,6 @@ export function ColonyMap({ agents, selected, select, stale, organization, revis
       />
     </div>
     <div className="map-tools">
-      <label>個体を選択 <select value={selected ?? ''} onChange={event => select(event.target.value)}>
-        <option value="">選択してください</option>
-        {Object.entries(agents).map(([id, agent]) =>
-          <option key={id} value={id}>{id} ／ {roomLabels[destinations.get(id)!.room]} ／ {characterState(agent, stale, organizationState).label}</option>)}
-      </select></label>
       <button type="button" aria-pressed={motionDisabled || reducedMotion} disabled={reducedMotion}
         onClick={() => setMotionDisabled(value => !value)}>アニメーションを無効化</button>
       <div className="zoom-tools">
@@ -247,5 +254,23 @@ export function ColonyMap({ agents, selected, select, stale, organization, revis
         <button type="button" onClick={() => changeZoom(0.25)} disabled={zoom >= 3} aria-label="拡大">＋</button>
       </div>
     </div>
+    <section className="agent-roster" aria-labelledby="roster-title">
+      <h3 id="roster-title">AI一覧</h3>
+      {!Object.keys(agents).length && <p className="muted">個体の記録なし</p>}
+      <ul>
+        {Object.entries(agents).map(([id, agent]) =>
+          <li key={id}>
+            <button type="button" aria-pressed={id === selected} onClick={() => select(id)}>
+              <span className="agent-name"><span className="agent-tone" aria-hidden="true"
+                style={{ backgroundColor: tones.get(id) }} />{id}</span>
+              <span className="agent-facts">
+                <span><b>役割</b> {agent.role?.value ?? '記録なし'}</span>
+                <span><b>状態</b> {characterState(agent, stale, organizationState).label}</span>
+                <span><b>居場所</b> {roomLabels[destinations.get(id)!.room]}</span>
+              </span>
+            </button>
+          </li>)}
+      </ul>
+    </section>
   </>;
 }

@@ -53,7 +53,7 @@ function Events({ events, repo }: { events: ColonyEvent[]; repo?: string }) {
 export function AgentDetails({ id, agent, view, events, stale, repo }: {
   id: string; agent?: Agent; view?: View; events: ColonyEvent[]; stale: boolean; repo?: string;
 }) {
-  if (!agent) return <p className="panel-body muted">マップまたは選択欄から個体を選んでください。</p>;
+  if (!agent) return <p className="panel-body muted">マップまたはAI一覧から個体を選んでください。</p>;
   const activity = events.filter(event => agentIds(event).includes(id));
   const roles = activity.filter(event => event.type === 'agent.created' || event.type === 'agent.role.changed');
   const memory = activity.filter(event =>
