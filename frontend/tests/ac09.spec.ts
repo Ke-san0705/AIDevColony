@@ -2,6 +2,8 @@ import { writeFile } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
 import type { ColonyEvent } from '../src/colony';
 
+test.use({ hasTouch: true });
+
 const live = !!process.env.ADC_LIVE_DB;
 const mode = live ? 'live' : 'demo';
 const project = live ? 'local-discovery' : 'local-demo';
@@ -178,6 +180,46 @@ test(`AC-09 ${mode}: shows recorded facts, catches up, and reproduces the view`,
   for (const button of await controls.getByRole('button').all()) await expect(button).toBeDisabled();
   expect(apiMethods).toEqual([]);
   expect(await history()).toEqual(events);
+
+  if (!live) {
+    await page.setViewportSize({ width: 375, height: 812 });
+    await seek.fill(String(original.length));
+    await expect(cursor(lastSeen.sequence)).toBeVisible();
+    const colors = [
+      { id: 'demo-planner', rgb: [156, 199, 237] },
+      { id: 'demo-implementer', rgb: [130, 219, 158] },
+      { id: 'demo-reviewer', rgb: [235, 208, 139] },
+    ];
+    const shirtPosition = (rgb: number[]) => canvas.evaluate((node, rgb) => {
+      const { width, height } = node;
+      const pixels = node.getContext('2d')!.getImageData(0, 0, width, height).data;
+      for (let i = 0; i < pixels.length; i += 4) {
+        if (rgb.every((channel, offset) => pixels[i + offset] === channel)) {
+          const pixel = i / 4;
+          return {
+            x: (pixel % width + 0.5) * node.clientWidth / width,
+            y: (Math.floor(pixel / width) + 0.5) * node.clientHeight / height,
+          };
+        }
+      }
+      return null;
+    }, rgb);
+    async function tapShirt({ id, rgb }: (typeof colors)[number]) {
+      await expect.poll(() => shirtPosition(rgb), { message: id }).not.toBeNull();
+      await canvas.tap({ position: (await shirtPosition(rgb))! });
+      await expect(map.getByLabel('個体を選択')).toHaveValue(id);
+    }
+    for (const character of colors) await tapShirt(character);
+    await map.getByRole('button', { name: '拡大', exact: true }).click();
+    const box = (await canvas.boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 2 + 10, box.y + box.height / 2 + 10);
+    await page.mouse.up();
+    await tapShirt(colors[0]);
+    await map.getByRole('button', { name: '表示位置と倍率をリセット' }).click();
+    await expect(map.getByRole('button', { name: '表示位置と倍率をリセット' })).toHaveText('100%');
+  }
 
   const manifest = info.outputPath('event-ids.json');
   await writeFile(manifest, JSON.stringify({

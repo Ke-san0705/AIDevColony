@@ -3,31 +3,60 @@ import type { Agent } from './colony';
 import type { OfficeRoom, Point } from './officeLayout';
 import { project } from './officeLayout';
 
-export function characterState(agent: Agent, stale: boolean) {
-  const status = agent.status?.value.toLowerCase();
-  const unconfirmed = stale || status === 'stale';
-  const working = !unconfirmed && (status === 'active' || status === 'running' || status === 'working');
-  const warning = status === 'blocked' || status === 'degraded';
-  const failure = status === 'failed' || status === 'error';
+type Expression = 'normal' | 'focused' | 'blocked' | 'failed' | 'sleeping';
 
+function characterExpression(status: string | undefined, organization?: string): Expression {
+  if (organization === 'stopped') return 'sleeping';
+  switch (status) {
+    case 'active':
+    case 'running':
+    case 'working': return organization === 'paused' ? 'normal' : 'focused';
+    case 'blocked': return 'blocked';
+    case 'failed':
+    case 'error':
+    case 'stopped': return 'failed';
+    case 'sleeping':
+    case 'asleep': return 'sleeping';
+    default: return 'normal';
+  }
+}
+
+export function characterState(agent: Agent, stale: boolean, organization?: string) {
+  const status = agent.status?.value;
+  const unconfirmed = stale || status?.toLowerCase() === 'stale';
+  const expression: Expression = unconfirmed ? 'normal'
+    : characterExpression(status?.toLowerCase(), organization?.toLowerCase());
   return {
-    label: unconfirmed ? '状態未確認' : statusLabel(agent.status?.value),
-    working,
-    unconfirmed,
-    mark: unconfirmed ? undefined : warning ? '#f4cb76' : failure ? '#ff9c98' : undefined,
+    label: unconfirmed ? '状態未確認' : statusLabel(status),
+    expression,
   };
 }
 
 export function characterTone(agent: Agent) {
-  switch (agent.role?.value) {
+  switch (agent.role?.value?.toLowerCase()) {
+    case 'propose':
+    case 'proposer':
     case 'plan':
     case 'planner': return '#9cc7ed';
     case 'implement':
-    case 'implementer': return '#82dbbe';
+    case 'implementer': return '#82db9e';
     case 'review':
     case 'reviewer': return '#ebd08b';
-    default: return '#aab8ca';
   }
+}
+
+export function characterTones(agents: Record<string, Agent>) {
+  const baseColors = new Set<string>();
+  let extra = 0;
+  return new Map(Object.keys(agents).sort().map(id => {
+    const tone = characterTone(agents[id]);
+    if (tone && !baseColors.has(tone)) {
+      baseColors.add(tone);
+      return [id, tone];
+    }
+    const hue = (300 + extra++ * 137.508) % 360;
+    return [id, `hsl(${hue} 65% 72%)`];
+  }));
 }
 
 export function placeCharacter({ station }: OfficeRoom, count: number, index: number): Point {
@@ -42,20 +71,37 @@ export function placeCharacter({ station }: OfficeRoom, count: number, index: nu
   );
 }
 
-export const characterHalfWidth = 10;
-export const headHeight = (working: boolean) => working ? 17 : 24;
+export const characterBounds = { left: -12, right: 12, top: -34, bottom: 5 };
+
+// Screen-space directions, clockwise from the rear view.
+const poses = {
+  n:  { turn: 0, profile: false, face: false },
+  ne: { turn: 1, profile: false, face: false },
+  e:  { turn: 1, profile: true, face: true },
+  se: { turn: 1, profile: false, face: true },
+  s:  { turn: 0, profile: false, face: true },
+  sw: { turn: -1, profile: false, face: true },
+  w:  { turn: -1, profile: true, face: true },
+  nw: { turn: -1, profile: false, face: false },
+};
+
+export type CharacterDirection = keyof typeof poses;
 
 export function drawCharacter(ctx: CanvasRenderingContext2D, point: Point, size: number,
-  state: ReturnType<typeof characterState>, working: boolean, tone: string, selected: boolean) {
+  expression: Expression, tone: string, selected: boolean, direction: CharacterDirection = 'se') {
   ctx.save();
   ctx.translate(point.x, point.y);
   ctx.scale(size, size);
 
-  const { unconfirmed, mark } = state;
   const outline = '#202b38';
-  const skin = unconfirmed ? '#c3c9d1' : '#ffe5ca';
-  const shirt = unconfirmed ? '#929eac' : tone;
-  const head = -headHeight(working);
+  const { turn, profile, face } = poses[direction];
+  const headX = turn * (profile ? 1.5 : face ? 1 : 2);
+  const headY = -24;
+  const bodyWidth = profile ? 10 : 14;
+  const legGap = profile ? 2 : 3.5;
+  ctx.lineWidth = 1;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
 
   function ellipse(x: number, y: number, rx: number, ry: number, color: string, border?: string) {
     ctx.beginPath();
@@ -68,9 +114,9 @@ export function drawCharacter(ctx: CanvasRenderingContext2D, point: Point, size:
     }
   }
 
-  function limb(x: number, y: number, width: number, height: number, color: string) {
+  function shape(x: number, y: number, width: number, height: number, radius: number, color: string) {
     ctx.beginPath();
-    ctx.roundRect(x, y, width, height, 2.5);
+    ctx.roundRect(x, y, width, height, radius);
     ctx.fillStyle = color;
     ctx.fill();
     ctx.strokeStyle = outline;
@@ -78,26 +124,114 @@ export function drawCharacter(ctx: CanvasRenderingContext2D, point: Point, size:
   }
 
   ctx.lineWidth = selected ? 2 : 1;
-  ellipse(0, 0, selected ? 10 : 8, selected ? 4 : 2.5,
+  ellipse(0, 0, selected ? 11 : 9, selected ? 4 : 2.5,
     selected ? '#a6e2cc' : '#202b383d', selected ? outline : undefined);
   ctx.lineWidth = 1;
-  if (working) {
-    // The seated pose faces toward the upper right.
-    limb(0, -7, 7, 4, outline);
-    limb(3, -6, 4, 6, outline);
-    limb(-6, -15, 10, 11, shirt);
-  } else {
-    limb(-5, -9, 4, 9, outline);
-    limb(1, -9, 4, 9, outline);
-    limb(-7, -19, 14, 12, shirt);
+  shape(-legGap - 2, -7, 4, 7, 2, '#dce5eb');
+  shape(legGap - 2, -7, 4, 7, 2, '#eef3f6');
+  if (!profile) shape(-10, -13, 5, 8, 2.5, tone);
+  shape(-bodyWidth / 2, -17, bodyWidth, 13, 4, tone);
+  shape(profile ? -turn * 3 - 2.5 : 5, -13, 5, 8, 2.5, tone);
+  shape(headX - 9.5, headY - 9, 19, 18, 7, '#ffffff');
+
+  if (face) {
+    ctx.save();
+    ctx.translate(headX + turn * (profile ? 5.5 : 2.5), headY + (profile ? 0.5 : 1.5));
+    if (profile) {
+      drawEye(ctx, 0, turn, expression);
+    } else {
+      const halfGap = turn ? 2.5 : 3.5;
+      drawEye(ctx, -halfGap, 1, expression);
+      drawEye(ctx, halfGap, -1, expression);
+    }
+    ctx.restore();
   }
-  ellipse(working ? 1.5 : 0, head, 6, 6, skin, outline);
-  if (working) {
-    ellipse(5.5, head - 1.5, 1, 1, outline);
-  } else {
-    ellipse(-2, head, 0.9, 0.9, outline);
-    ellipse(2, head, 0.9, 0.9, outline);
-  }
-  if (mark) ellipse(8, head - 4, 3, 3, mark, outline);
+  drawExpressionMark(ctx, expression);
   ctx.restore();
+}
+
+function drawEye(ctx: CanvasRenderingContext2D, x: number, inward: number, expression: Expression) {
+  ctx.save();
+  ctx.translate(x, 0);
+  ctx.fillStyle = '#161a21';
+  ctx.strokeStyle = '#161a21';
+  ctx.lineWidth = 1.15;
+  ctx.beginPath();
+  switch (expression) {
+    case 'normal':
+      ctx.arc(0, 0, 1.15, 0, Math.PI * 2);
+      ctx.fill();
+      break;
+    case 'focused':
+      ctx.ellipse(0, 0, 1.6, 0.7, 0, 0, Math.PI * 2);
+      ctx.fill();
+      break;
+    case 'blocked':
+      ctx.moveTo(-inward * 1.25, -1.4);
+      ctx.lineTo(inward, 0);
+      ctx.lineTo(-inward * 1.25, 1.4);
+      ctx.stroke();
+      break;
+    case 'failed':
+      ctx.moveTo(-1.25, -1.25);
+      ctx.lineTo(1.25, 1.25);
+      ctx.moveTo(1.25, -1.25);
+      ctx.lineTo(-1.25, 1.25);
+      ctx.stroke();
+      break;
+    case 'sleeping':
+      ctx.moveTo(-1.5, -0.4);
+      ctx.quadraticCurveTo(0, 1.25, 1.5, -0.4);
+      ctx.stroke();
+      break;
+  }
+  ctx.restore();
+}
+
+function drawExpressionMark(ctx: CanvasRenderingContext2D, expression: Expression) {
+  if (expression === 'normal') return;
+  ctx.save();
+  ctx.translate(13, -30);
+  ctx.beginPath();
+  switch (expression) {
+    case 'focused':
+      ctx.strokeStyle = '#684900';
+      ctx.moveTo(0, -3);
+      ctx.lineTo(0, 3);
+      ctx.moveTo(-2.5, 0);
+      ctx.lineTo(2.5, 0);
+      ctx.stroke();
+      break;
+    case 'blocked':
+      ctx.fillStyle = '#25537a';
+      ctx.moveTo(0, 5);
+      ctx.quadraticCurveTo(3.5, 10, 0, 10);
+      ctx.quadraticCurveTo(-3.5, 10, 0, 5);
+      ctx.fill();
+      drawGlyph(ctx, '?');
+      break;
+    case 'failed':
+      ctx.strokeStyle = '#445063';
+      ctx.moveTo(-1, 3);
+      ctx.bezierCurveTo(-4, 1, 4, 0, 1, -3);
+      ctx.moveTo(2, 3);
+      ctx.quadraticCurveTo(5, 1, 4, -1);
+      ctx.stroke();
+      break;
+    case 'sleeping':
+      drawGlyph(ctx, 'Z');
+      break;
+  }
+  ctx.restore();
+}
+
+function drawGlyph(ctx: CanvasRenderingContext2D, glyph: string) {
+  ctx.font = 'bold 9px system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = '#ffffff';
+  ctx.strokeText(glyph, 0, 0);
+  ctx.fillStyle = '#202b38';
+  ctx.fillText(glyph, 0, 0);
 }
