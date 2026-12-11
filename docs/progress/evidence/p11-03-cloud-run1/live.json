@@ -1,0 +1,1 @@
+{"mode": "live", "correlation_id": "p11-03-cloud-run1", "goal": "Improve correctness and test coverage of the local eligibility module.", "completed": ["adult-boundary"], "discovered": 2, "head_sha": "c3e68b6433ec1c2d39c39aea2dc8ae467a2bf279", "checkpoint_sequences": [16, 41]}

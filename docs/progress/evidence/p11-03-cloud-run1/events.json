@@ -1,0 +1,1045 @@
+[
+  {
+    "sequence": 2,
+    "event_id": "84595b78-fd9e-46cc-a82a-ff8b9d02badb",
+    "timestamp": "2026-12-11T11:23:30.206082Z",
+    "type": "task.proposed",
+    "task_id": "adult-boundary",
+    "agent_id": "live-planner",
+    "run_id": "9c091861-e6cc-4f06-aee5-87ef16d5893e",
+    "correlation_id": "p11-03-cloud-run1",
+    "payload": {
+      "goal_id": "local-discovery",
+      "dedupe_key": "adult-boundary",
+      "evidence_refs": [
+        "c63fc5aac6c87caeea970afe6803c2529c1fd37a",
+        "fixtures/demo-repo/eligibility.py"
+      ],
+      "expected_value": "is_adult(18) failed its fixture test",
+      "acceptance_criteria": [
+        "Fix is_adult so it passes all existing cases, leaving double unchanged."
+      ],
+      "risk": "low",
+      "estimated_cost": "unknown",
+      "dependencies": []
+    }
+  },
+  {
+    "sequence": 3,
+    "event_id": "9161348d-647a-4ce1-86c4-2b14bfa2a528",
+    "timestamp": "2026-12-11T11:23:30.211531Z",
+    "type": "task.state.changed",
+    "task_id": "adult-boundary",
+    "agent_id": "live-implementer",
+    "run_id": "9c091861-e6cc-4f06-aee5-87ef16d5893e",
+    "correlation_id": "p11-03-cloud-run1",
+    "payload": {
+      "to": "RUNNING",
+      "base_sha": "c63fc5aac6c87caeea970afe6803c2529c1fd37a"
+    }
+  },
+  {
+    "sequence": 4,
+    "event_id": "993c9759-cd4c-4b8d-a03d-5b9b72bf86ab",
+    "timestamp": "2026-12-11T11:23:32.016045Z",
+    "type": "verification.completed",
+    "task_id": "adult-boundary",
+    "agent_id": null,
+    "run_id": "9c091861-e6cc-4f06-aee5-87ef16d5893e",
+    "correlation_id": "p11-03-cloud-run1",
+    "payload": {
+      "base_sha": "c63fc5aac6c87caeea970afe6803c2529c1fd37a",
+      "head_sha": "c63fc5aac6c87caeea970afe6803c2529c1fd37a",
+      "test_sha": "c63fc5aac6c87caeea970afe6803c2529c1fd37a",
+      "attempt": 0,
+      "stage": "baseline",
+      "passed": false,
+      "exit_code": 1,
+      "failures": [
+        "is_adult"
+      ],
+      "test_report": {
+        "command": [
+          "docker",
+          "run",
+          "--rm",
+          "-i",
+          "--pull=never",
+          "--network=none",
+          "--read-only",
+          "--cap-drop=ALL",
+          "--security-opt=no-new-privileges",
+          "--user=65534:65534",
+          "--pids-limit=32",
+          "--memory=128m",
+          "--cpus=1",
+          "--log-driver=none",
+          "--entrypoint",
+          "/usr/bin/env",
+          "python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64",
+          "-i",
+          "PATH=/usr/local/bin:/usr/bin:/bin",
+          "/usr/bin/timeout",
+          "--signal=KILL",
+          "5",
+          "python",
+          "-I",
+          "-S",
+          "-B",
+          "-c",
+          "import json, sys; exec(compile(json.loads(sys.stdin.readline()), sys.argv[0], 'exec'))",
+          "fixture_checks.py"
+        ],
+        "exit_code": 1
+      },
+      "reason": "rootless_docker_confirmed"
+    }
+  },
+  {
+    "sequence": 5,
+    "event_id": "40753c16-3650-4fb3-a32f-88487468678f",
+    "timestamp": "2026-12-11T11:23:32.022964Z",
+    "type": "tool.started",
+    "task_id": "adult-boundary",
+    "agent_id": "live-planner",
+    "run_id": "9c091861-e6cc-4f06-aee5-87ef16d5893e",
+    "correlation_id": "p11-03-cloud-run1",
+    "payload": {
+      "operation": "propose",
+      "provider": "claude-bridge",
+      "bridge_request_key": "935c48fde4abf857791a1daa2a29138ecd53e34dba2da89da8629dc59233616d"
+    }
+  },
+  {
+    "sequence": 6,
+    "event_id": "3f42df6c-3ead-42c8-b6cf-5194c1ec837e",
+    "timestamp": "2026-12-11T11:25:38.120932Z",
+    "type": "tool.completed",
+    "task_id": "adult-boundary",
+    "agent_id": "live-planner",
+    "run_id": "9c091861-e6cc-4f06-aee5-87ef16d5893e",
+    "correlation_id": "p11-03-cloud-run1",
+    "payload": {
+      "operation": "propose",
+      "provider": "claude-bridge",
+      "model": null,
+      "session_ref": "muse-adc-p11-watch-20261211-2018",
+      "usage": {
+        "calls": 1,
+        "input": {
+          "token_count": null
+        },
+        "output": {
+          "token_count": null
+        },
+        "cost_usd": "unknown"
+      }
+    }
+  },
+  {
+    "sequence": 7,
+    "event_id": "a68378e6-0fa4-41f6-ba9c-ad381aacbe6e",
+    "timestamp": "2026-12-11T11:25:38.183932Z",
+    "type": "tool.started",
+    "task_id": "adult-boundary",
+    "agent_id": "live-implementer",
+    "run_id": "9c091861-e6cc-4f06-aee5-87ef16d5893e",
+    "correlation_id": "p11-03-cloud-run1",
+    "payload": {
+      "operation": "implement",
+      "provider": "codex-bridge",
+      "bridge_request_key": "c2c2d7c819e94bf82abbd609d0c564cfc781cc2201a7c4d14b70c4f83a615a86",
+      "base_sha": "c63fc5aac6c87caeea970afe6803c2529c1fd37a"
+    }
+  },
+  {
+    "sequence": 8,
+    "event_id": "5d027f1a-4bbe-4156-a08e-6eeb911602e2",
+    "timestamp": "2026-12-11T11:26:00.797056Z",
+    "type": "tool.completed",
+    "task_id": "adult-boundary",
+    "agent_id": "live-implementer",
+    "run_id": "9c091861-e6cc-4f06-aee5-87ef16d5893e",
+    "correlation_id": "p11-03-cloud-run1",
+    "payload": {
+      "operation": "implement",
+      "provider": "codex-bridge",
+      "model": null,
+      "session_ref": "6b1bdcf0-4408-83ee-a646-f76390f4e150",
+      "usage": {
+        "calls": 1,
+        "input": {
+          "token_count": null
+        },
+        "output": {
+          "token_count": null
+        },
+        "cost_usd": "unknown"
+      }
+    }
+  },
+  {
+    "sequence": 9,
+    "event_id": "7a4d3bc0-89fb-4aac-825a-be50f3dea347",
+    "timestamp": "2026-12-11T11:26:04.605220Z",
+    "type": "verification.completed",
+    "task_id": "adult-boundary",
+    "agent_id": null,
+    "run_id": "9c091861-e6cc-4f06-aee5-87ef16d5893e",
+    "correlation_id": "p11-03-cloud-run1",
+    "payload": {
+      "base_sha": "c63fc5aac6c87caeea970afe6803c2529c1fd37a",
+      "head_sha": "c3e68b6433ec1c2d39c39aea2dc8ae467a2bf279",
+      "test_sha": "c3e68b6433ec1c2d39c39aea2dc8ae467a2bf279",
+      "attempt": 1,
+      "stage": "candidate",
+      "passed": true,
+      "exit_code": 0,
+      "failures": [],
+      "test_report": {
+        "command": [
+          "docker",
+          "run",
+          "--rm",
+          "-i",
+          "--pull=never",
+          "--network=none",
+          "--read-only",
+          "--cap-drop=ALL",
+          "--security-opt=no-new-privileges",
+          "--user=65534:65534",
+          "--pids-limit=32",
+          "--memory=128m",
+          "--cpus=1",
+          "--log-driver=none",
+          "--entrypoint",
+          "/usr/bin/env",
+          "python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64",
+          "-i",
+          "PATH=/usr/local/bin:/usr/bin:/bin",
+          "/usr/bin/timeout",
+          "--signal=KILL",
+          "5",
+          "python",
+          "-I",
+          "-S",
+          "-B",
+          "-c",
+          "import json, sys; exec(compile(json.loads(sys.stdin.readline()), sys.argv[0], 'exec'))",
+          "fixture_checks.py"
+        ],
+        "exit_code": 0
+      },
+      "reason": "rootless_docker_confirmed"
+    }
+  },
+  {
+    "sequence": 10,
+    "event_id": "9de3e4dd-9419-417a-83d5-65ce68c74702",
+    "timestamp": "2026-12-11T11:26:04.620531Z",
+    "type": "tool.started",
+    "task_id": "adult-boundary",
+    "agent_id": "live-reviewer",
+    "run_id": "9c091861-e6cc-4f06-aee5-87ef16d5893e",
+    "correlation_id": "p11-03-cloud-run1",
+    "payload": {
+      "operation": "review",
+      "provider": "claude-bridge",
+      "bridge_request_key": "cb71269f2090ca793219911a675901bd25056ee54627bd363bfa1dc816d5b24e"
+    }
+  },
+  {
+    "sequence": 11,
+    "event_id": "e7bb0e73-7232-4cc9-9669-23f7df86cbb6",
+    "timestamp": "2026-12-11T11:27:08.079917Z",
+    "type": "tool.completed",
+    "task_id": "adult-boundary",
+    "agent_id": "live-reviewer",
+    "run_id": "9c091861-e6cc-4f06-aee5-87ef16d5893e",
+    "correlation_id": "p11-03-cloud-run1",
+    "payload": {
+      "operation": "review",
+      "provider": "claude-bridge",
+      "model": null,
+      "session_ref": "muse-adc-p11-watch-20261211-2018",
+      "usage": {
+        "calls": 1,
+        "input": {
+          "token_count": null
+        },
+        "output": {
+          "token_count": null
+        },
+        "cost_usd": "unknown"
+      },
+      "input_fields": [
+        "task_id",
+        "diff",
+        "criteria"
+      ],
+      "input_sha256": "4ebb619ce8901b545adec2a84dbe5497b0b981334df0d0bb3c3ff0f02e9388b4"
+    }
+  },
+  {
+    "sequence": 12,
+    "event_id": "ba7d834d-4f65-47b0-809b-22da6f1c1f0e",
+    "timestamp": "2026-12-11T11:27:08.089347Z",
+    "type": "task.review.completed",
+    "task_id": "adult-boundary",
+    "agent_id": "live-reviewer",
+    "run_id": "9c091861-e6cc-4f06-aee5-87ef16d5893e",
+    "correlation_id": "p11-03-cloud-run1",
+    "payload": {
+      "verdict": "approved",
+      "base_sha": "c63fc5aac6c87caeea970afe6803c2529c1fd37a",
+      "head_sha": "c3e68b6433ec1c2d39c39aea2dc8ae467a2bf279",
+      "attempt": 1,
+      "session_ref": "muse-adc-p11-watch-20261211-2018",
+      "input_fields": [
+        "task_id",
+        "diff",
+        "criteria"
+      ],
+      "input_sha256": "4ebb619ce8901b545adec2a84dbe5497b0b981334df0d0bb3c3ff0f02e9388b4"
+    }
+  },
+  {
+    "sequence": 13,
+    "event_id": "0c9b810f-f260-4c3c-973c-5dc7306b8587",
+    "timestamp": "2026-12-11T11:27:13.000634Z",
+    "type": "verification.completed",
+    "task_id": "adult-boundary",
+    "agent_id": null,
+    "run_id": "9c091861-e6cc-4f06-aee5-87ef16d5893e",
+    "correlation_id": "p11-03-cloud-run1",
+    "payload": {
+      "base_sha": "c63fc5aac6c87caeea970afe6803c2529c1fd37a",
+      "head_sha": "c3e68b6433ec1c2d39c39aea2dc8ae467a2bf279",
+      "test_sha": "c3e68b6433ec1c2d39c39aea2dc8ae467a2bf279",
+      "attempt": 1,
+      "stage": "post_integration",
+      "passed": true,
+      "exit_code": 0,
+      "failures": [],
+      "test_report": {
+        "command": [
+          "docker",
+          "run",
+          "--rm",
+          "-i",
+          "--pull=never",
+          "--network=none",
+          "--read-only",
+          "--cap-drop=ALL",
+          "--security-opt=no-new-privileges",
+          "--user=65534:65534",
+          "--pids-limit=32",
+          "--memory=128m",
+          "--cpus=1",
+          "--log-driver=none",
+          "--entrypoint",
+          "/usr/bin/env",
+          "python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64",
+          "-i",
+          "PATH=/usr/local/bin:/usr/bin:/bin",
+          "/usr/bin/timeout",
+          "--signal=KILL",
+          "5",
+          "python",
+          "-I",
+          "-S",
+          "-B",
+          "-c",
+          "import json, sys; exec(compile(json.loads(sys.stdin.readline()), sys.argv[0], 'exec'))",
+          "fixture_checks.py"
+        ],
+        "exit_code": 0
+      },
+      "reason": "rootless_docker_confirmed"
+    }
+  },
+  {
+    "sequence": 14,
+    "event_id": "cef90ffc-e46b-47cf-8cb4-5efd3a624044",
+    "timestamp": "2026-12-11T11:27:13.006369Z",
+    "type": "integration.completed",
+    "task_id": "adult-boundary",
+    "agent_id": null,
+    "run_id": "9c091861-e6cc-4f06-aee5-87ef16d5893e",
+    "correlation_id": "p11-03-cloud-run1",
+    "payload": {
+      "decision": "approved",
+      "base_sha": "c63fc5aac6c87caeea970afe6803c2529c1fd37a",
+      "head_sha": "c3e68b6433ec1c2d39c39aea2dc8ae467a2bf279",
+      "attempt": 1,
+      "evidence_refs": [
+        "7a4d3bc0-89fb-4aac-825a-be50f3dea347",
+        "ba7d834d-4f65-47b0-809b-22da6f1c1f0e"
+      ],
+      "post_integration_verification_id": "0c9b810f-f260-4c3c-973c-5dc7306b8587"
+    }
+  },
+  {
+    "sequence": 15,
+    "event_id": "c39c3f59-a541-4143-a242-712ac17366b8",
+    "timestamp": "2026-12-11T11:27:13.010530Z",
+    "type": "task.state.changed",
+    "task_id": "adult-boundary",
+    "agent_id": "live-implementer",
+    "run_id": "9c091861-e6cc-4f06-aee5-87ef16d5893e",
+    "correlation_id": "p11-03-cloud-run1",
+    "payload": {
+      "to": "SUCCEEDED",
+      "head_sha": "c3e68b6433ec1c2d39c39aea2dc8ae467a2bf279"
+    }
+  },
+  {
+    "sequence": 16,
+    "event_id": "c56031ef-fd38-447e-9216-9bcc54efb85b",
+    "timestamp": "2026-12-11T11:27:13.011325Z",
+    "type": "run.checkpointed",
+    "task_id": "adult-boundary",
+    "agent_id": null,
+    "run_id": "9c091861-e6cc-4f06-aee5-87ef16d5893e",
+    "correlation_id": "p11-03-cloud-run1",
+    "payload": {
+      "state": "SUCCEEDED",
+      "head_sha": "c3e68b6433ec1c2d39c39aea2dc8ae467a2bf279",
+      "rework_limit": 1
+    }
+  },
+  {
+    "sequence": 18,
+    "event_id": "355f4294-62e1-4c8e-8559-0df4e41f0520",
+    "timestamp": "2026-12-11T11:27:13.024553Z",
+    "type": "task.proposed",
+    "task_id": "double-coverage",
+    "agent_id": "live-planner",
+    "run_id": "3f954605-91af-4b79-a5b4-e114f3c196d8",
+    "correlation_id": "p11-03-cloud-run1",
+    "payload": {
+      "goal_id": "local-discovery",
+      "dedupe_key": "double-coverage",
+      "evidence_refs": [
+        "c3e68b6433ec1c2d39c39aea2dc8ae467a2bf279",
+        "fixtures/demo-repo/cases.json"
+      ],
+      "expected_value": "double has no fixture test cases",
+      "acceptance_criteria": [
+        "Add at least two distinct integer inputs for double with correct expected results. Preserve the existing is_adult cases and do not change Python source."
+      ],
+      "risk": "low",
+      "estimated_cost": "unknown",
+      "dependencies": [
+        "adult-boundary"
+      ]
+    }
+  },
+  {
+    "sequence": 19,
+    "event_id": "a3bad22c-2a68-43ec-8bc6-d716eddf3f59",
+    "timestamp": "2026-12-11T11:27:13.026692Z",
+    "type": "task.state.changed",
+    "task_id": "double-coverage",
+    "agent_id": "live-implementer",
+    "run_id": "3f954605-91af-4b79-a5b4-e114f3c196d8",
+    "correlation_id": "p11-03-cloud-run1",
+    "payload": {
+      "to": "RUNNING",
+      "base_sha": "c3e68b6433ec1c2d39c39aea2dc8ae467a2bf279"
+    }
+  },
+  {
+    "sequence": 20,
+    "event_id": "2a1a5a22-c7e1-4020-9527-bdbd302c317b",
+    "timestamp": "2026-12-11T11:27:17.077510Z",
+    "type": "verification.completed",
+    "task_id": "double-coverage",
+    "agent_id": null,
+    "run_id": "3f954605-91af-4b79-a5b4-e114f3c196d8",
+    "correlation_id": "p11-03-cloud-run1",
+    "payload": {
+      "base_sha": "c3e68b6433ec1c2d39c39aea2dc8ae467a2bf279",
+      "head_sha": "c3e68b6433ec1c2d39c39aea2dc8ae467a2bf279",
+      "test_sha": "c3e68b6433ec1c2d39c39aea2dc8ae467a2bf279",
+      "attempt": 0,
+      "stage": "baseline",
+      "passed": false,
+      "exit_code": 1,
+      "failures": [
+        "missing_double_coverage"
+      ],
+      "test_report": {
+        "command": [
+          "docker",
+          "run",
+          "--rm",
+          "-i",
+          "--pull=never",
+          "--network=none",
+          "--read-only",
+          "--cap-drop=ALL",
+          "--security-opt=no-new-privileges",
+          "--user=65534:65534",
+          "--pids-limit=32",
+          "--memory=128m",
+          "--cpus=1",
+          "--log-driver=none",
+          "--entrypoint",
+          "/usr/bin/env",
+          "python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64",
+          "-i",
+          "PATH=/usr/local/bin:/usr/bin:/bin",
+          "/usr/bin/timeout",
+          "--signal=KILL",
+          "5",
+          "python",
+          "-I",
+          "-S",
+          "-B",
+          "-c",
+          "import json, sys; exec(compile(json.loads(sys.stdin.readline()), sys.argv[0], 'exec'))",
+          "fixture_checks.py"
+        ],
+        "exit_code": 1
+      },
+      "reason": "rootless_docker_confirmed"
+    }
+  },
+  {
+    "sequence": 21,
+    "event_id": "c53d16a1-81f0-4645-ab17-597342db83d3",
+    "timestamp": "2026-12-11T11:27:17.082021Z",
+    "type": "tool.started",
+    "task_id": "double-coverage",
+    "agent_id": "live-planner",
+    "run_id": "3f954605-91af-4b79-a5b4-e114f3c196d8",
+    "correlation_id": "p11-03-cloud-run1",
+    "payload": {
+      "operation": "propose",
+      "provider": "claude-bridge",
+      "bridge_request_key": "57e10ae53d1ebe8a4532f430d759805ea6f7ecfdef1255b5b002fabe14e72997"
+    }
+  },
+  {
+    "sequence": 22,
+    "event_id": "28eda890-f9bf-4bae-bf98-d3ebb844862b",
+    "timestamp": "2026-12-11T11:28:42.485496Z",
+    "type": "tool.completed",
+    "task_id": "double-coverage",
+    "agent_id": "live-planner",
+    "run_id": "3f954605-91af-4b79-a5b4-e114f3c196d8",
+    "correlation_id": "p11-03-cloud-run1",
+    "payload": {
+      "operation": "propose",
+      "provider": "claude-bridge",
+      "model": null,
+      "session_ref": "muse-adc-p11-watch-20261211-2018",
+      "usage": {
+        "calls": 1,
+        "input": {
+          "token_count": null
+        },
+        "output": {
+          "token_count": null
+        },
+        "cost_usd": "unknown"
+      }
+    }
+  },
+  {
+    "sequence": 23,
+    "event_id": "07480d75-46f7-4863-b44b-8321942af12a",
+    "timestamp": "2026-12-11T11:28:42.535497Z",
+    "type": "tool.started",
+    "task_id": "double-coverage",
+    "agent_id": "live-implementer",
+    "run_id": "3f954605-91af-4b79-a5b4-e114f3c196d8",
+    "correlation_id": "p11-03-cloud-run1",
+    "payload": {
+      "operation": "implement",
+      "provider": "codex-bridge",
+      "bridge_request_key": "5291d44cca29d416f2d66cdd3907ba4d2b22bda74ccbe211e6d5f71089b01ad9",
+      "base_sha": "c3e68b6433ec1c2d39c39aea2dc8ae467a2bf279"
+    }
+  },
+  {
+    "sequence": 24,
+    "event_id": "bbc04ab5-1116-4487-baf6-532c6a855035",
+    "timestamp": "2026-12-11T11:29:03.539775Z",
+    "type": "tool.completed",
+    "task_id": "double-coverage",
+    "agent_id": "live-implementer",
+    "run_id": "3f954605-91af-4b79-a5b4-e114f3c196d8",
+    "correlation_id": "p11-03-cloud-run1",
+    "payload": {
+      "operation": "implement",
+      "provider": "codex-bridge",
+      "model": null,
+      "session_ref": "6b1bdcf0-4408-83ee-a646-f76390f4e150",
+      "usage": {
+        "calls": 1,
+        "input": {
+          "token_count": null
+        },
+        "output": {
+          "token_count": null
+        },
+        "cost_usd": "unknown"
+      }
+    }
+  },
+  {
+    "sequence": 25,
+    "event_id": "e7141b79-3c5d-41bc-b30b-88e23f3a9ca0",
+    "timestamp": "2026-12-11T11:29:08.442553Z",
+    "type": "verification.completed",
+    "task_id": "double-coverage",
+    "agent_id": null,
+    "run_id": "3f954605-91af-4b79-a5b4-e114f3c196d8",
+    "correlation_id": "p11-03-cloud-run1",
+    "payload": {
+      "base_sha": "c3e68b6433ec1c2d39c39aea2dc8ae467a2bf279",
+      "head_sha": "c12f12d429fd40271d4080996d499cc1222d14e4",
+      "test_sha": "c12f12d429fd40271d4080996d499cc1222d14e4",
+      "attempt": 1,
+      "stage": "candidate",
+      "passed": true,
+      "exit_code": 0,
+      "failures": [],
+      "test_report": {
+        "command": [
+          "docker",
+          "run",
+          "--rm",
+          "-i",
+          "--pull=never",
+          "--network=none",
+          "--read-only",
+          "--cap-drop=ALL",
+          "--security-opt=no-new-privileges",
+          "--user=65534:65534",
+          "--pids-limit=32",
+          "--memory=128m",
+          "--cpus=1",
+          "--log-driver=none",
+          "--entrypoint",
+          "/usr/bin/env",
+          "python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64",
+          "-i",
+          "PATH=/usr/local/bin:/usr/bin:/bin",
+          "/usr/bin/timeout",
+          "--signal=KILL",
+          "5",
+          "python",
+          "-I",
+          "-S",
+          "-B",
+          "-c",
+          "import json, sys; exec(compile(json.loads(sys.stdin.readline()), sys.argv[0], 'exec'))",
+          "fixture_checks.py"
+        ],
+        "exit_code": 0
+      },
+      "reason": "rootless_docker_confirmed"
+    }
+  },
+  {
+    "sequence": 26,
+    "event_id": "0d7979d8-03ca-4bdf-84cf-1283c54312b4",
+    "timestamp": "2026-12-11T11:29:08.451428Z",
+    "type": "tool.started",
+    "task_id": "double-coverage",
+    "agent_id": "live-reviewer",
+    "run_id": "3f954605-91af-4b79-a5b4-e114f3c196d8",
+    "correlation_id": "p11-03-cloud-run1",
+    "payload": {
+      "operation": "review",
+      "provider": "claude-bridge",
+      "bridge_request_key": "85fc90d704629c8f1faec7229c79783824ea726b843578bcde3b1af60459e49e"
+    }
+  },
+  {
+    "sequence": 27,
+    "event_id": "c5aa03e5-0ddb-47e8-9ff3-2eba4f308798",
+    "timestamp": "2026-12-11T11:30:22.242837Z",
+    "type": "tool.completed",
+    "task_id": "double-coverage",
+    "agent_id": "live-reviewer",
+    "run_id": "3f954605-91af-4b79-a5b4-e114f3c196d8",
+    "correlation_id": "p11-03-cloud-run1",
+    "payload": {
+      "operation": "review",
+      "provider": "claude-bridge",
+      "model": null,
+      "session_ref": "muse-adc-p11-watch-20261211-2018",
+      "usage": {
+        "calls": 1,
+        "input": {
+          "token_count": null
+        },
+        "output": {
+          "token_count": null
+        },
+        "cost_usd": "unknown"
+      },
+      "input_fields": [
+        "task_id",
+        "diff",
+        "criteria"
+      ],
+      "input_sha256": "ef22c8bd3ca0f74e857f9ffcad4edaa733368344942418091fae070523ad2b75"
+    }
+  },
+  {
+    "sequence": 28,
+    "event_id": "b036ebf4-d2a3-4c24-9fab-9207b122d09a",
+    "timestamp": "2026-12-11T11:30:22.248036Z",
+    "type": "task.review.completed",
+    "task_id": "double-coverage",
+    "agent_id": "live-reviewer",
+    "run_id": "3f954605-91af-4b79-a5b4-e114f3c196d8",
+    "correlation_id": "p11-03-cloud-run1",
+    "payload": {
+      "verdict": "approved",
+      "base_sha": "c3e68b6433ec1c2d39c39aea2dc8ae467a2bf279",
+      "head_sha": "c12f12d429fd40271d4080996d499cc1222d14e4",
+      "attempt": 1,
+      "session_ref": "muse-adc-p11-watch-20261211-2018",
+      "input_fields": [
+        "task_id",
+        "diff",
+        "criteria"
+      ],
+      "input_sha256": "ef22c8bd3ca0f74e857f9ffcad4edaa733368344942418091fae070523ad2b75"
+    }
+  },
+  {
+    "sequence": 29,
+    "event_id": "88eecbc5-4115-4198-9992-eea04e023da1",
+    "timestamp": "2026-12-11T11:30:27.335914Z",
+    "type": "verification.completed",
+    "task_id": "double-coverage",
+    "agent_id": null,
+    "run_id": "3f954605-91af-4b79-a5b4-e114f3c196d8",
+    "correlation_id": "p11-03-cloud-run1",
+    "payload": {
+      "base_sha": "c3e68b6433ec1c2d39c39aea2dc8ae467a2bf279",
+      "head_sha": "c12f12d429fd40271d4080996d499cc1222d14e4",
+      "test_sha": "c12f12d429fd40271d4080996d499cc1222d14e4",
+      "attempt": 1,
+      "stage": "post_integration",
+      "passed": false,
+      "exit_code": 124,
+      "failures": [
+        "test_timeout"
+      ],
+      "test_report": {
+        "command": [
+          "docker",
+          "run",
+          "--rm",
+          "-i",
+          "--pull=never",
+          "--network=none",
+          "--read-only",
+          "--cap-drop=ALL",
+          "--security-opt=no-new-privileges",
+          "--user=65534:65534",
+          "--pids-limit=32",
+          "--memory=128m",
+          "--cpus=1",
+          "--log-driver=none",
+          "--entrypoint",
+          "/usr/bin/env",
+          "python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64",
+          "-i",
+          "PATH=/usr/local/bin:/usr/bin:/bin",
+          "/usr/bin/timeout",
+          "--signal=KILL",
+          "5",
+          "python",
+          "-I",
+          "-S",
+          "-B",
+          "-c",
+          "import json, sys; exec(compile(json.loads(sys.stdin.readline()), sys.argv[0], 'exec'))",
+          "fixture_checks.py"
+        ],
+        "exit_code": 124
+      },
+      "reason": "rootless_docker_confirmed"
+    }
+  },
+  {
+    "sequence": 30,
+    "event_id": "721537d4-a4a8-426a-a910-b7f46b82f1cd",
+    "timestamp": "2026-12-11T11:30:27.361022Z",
+    "type": "integration.completed",
+    "task_id": "double-coverage",
+    "agent_id": null,
+    "run_id": "3f954605-91af-4b79-a5b4-e114f3c196d8",
+    "correlation_id": "p11-03-cloud-run1",
+    "payload": {
+      "decision": "rejected",
+      "base_sha": "c3e68b6433ec1c2d39c39aea2dc8ae467a2bf279",
+      "head_sha": "c12f12d429fd40271d4080996d499cc1222d14e4",
+      "attempt": 1,
+      "evidence_refs": [
+        "e7141b79-3c5d-41bc-b30b-88e23f3a9ca0",
+        "b036ebf4-d2a3-4c24-9fab-9207b122d09a"
+      ],
+      "post_integration_verification_id": "88eecbc5-4115-4198-9992-eea04e023da1",
+      "rollback_sha": "c3e68b6433ec1c2d39c39aea2dc8ae467a2bf279"
+    }
+  },
+  {
+    "sequence": 31,
+    "event_id": "00100dc3-fe11-4d47-9a13-611ffff73eb7",
+    "timestamp": "2026-12-11T11:30:27.364609Z",
+    "type": "task.state.changed",
+    "task_id": "double-coverage",
+    "agent_id": "live-implementer",
+    "run_id": "3f954605-91af-4b79-a5b4-e114f3c196d8",
+    "correlation_id": "p11-03-cloud-run1",
+    "payload": {
+      "to": "RETRY_WAIT",
+      "phase": "REWORK",
+      "base_sha": "c3e68b6433ec1c2d39c39aea2dc8ae467a2bf279",
+      "attempt": 1
+    }
+  },
+  {
+    "sequence": 32,
+    "event_id": "da0b382e-468d-4a14-b4a7-5b08c04ada7f",
+    "timestamp": "2026-12-11T11:30:27.367777Z",
+    "type": "task.state.changed",
+    "task_id": "double-coverage",
+    "agent_id": "live-implementer",
+    "run_id": "3f954605-91af-4b79-a5b4-e114f3c196d8",
+    "correlation_id": "p11-03-cloud-run1",
+    "payload": {
+      "to": "RUNNING",
+      "base_sha": "c3e68b6433ec1c2d39c39aea2dc8ae467a2bf279",
+      "attempt": 2
+    }
+  },
+  {
+    "sequence": 33,
+    "event_id": "402a0bbe-aab5-4bec-b245-7266e8e8bfef",
+    "timestamp": "2026-12-11T11:30:27.388535Z",
+    "type": "tool.started",
+    "task_id": "double-coverage",
+    "agent_id": "live-implementer",
+    "run_id": "3f954605-91af-4b79-a5b4-e114f3c196d8",
+    "correlation_id": "p11-03-cloud-run1",
+    "payload": {
+      "operation": "implement",
+      "provider": "codex-bridge",
+      "bridge_request_key": "a518af04130cd5ced35ed9898529fed7c1330ac965372df329557b098213cbb8",
+      "base_sha": "c3e68b6433ec1c2d39c39aea2dc8ae467a2bf279"
+    }
+  },
+  {
+    "sequence": 34,
+    "event_id": "a79d55c1-abc9-4020-a9a9-5648ff4e39f0",
+    "timestamp": "2026-12-11T11:30:52.404182Z",
+    "type": "tool.completed",
+    "task_id": "double-coverage",
+    "agent_id": "live-implementer",
+    "run_id": "3f954605-91af-4b79-a5b4-e114f3c196d8",
+    "correlation_id": "p11-03-cloud-run1",
+    "payload": {
+      "operation": "implement",
+      "provider": "codex-bridge",
+      "model": null,
+      "session_ref": "6b1bdcf0-4408-83ee-a646-f76390f4e150",
+      "usage": {
+        "calls": 1,
+        "input": {
+          "token_count": null
+        },
+        "output": {
+          "token_count": null
+        },
+        "cost_usd": "unknown"
+      }
+    }
+  },
+  {
+    "sequence": 35,
+    "event_id": "8d3d11ba-49df-40f0-827a-d8dc0ac25ed2",
+    "timestamp": "2026-12-11T11:30:57.496492Z",
+    "type": "verification.completed",
+    "task_id": "double-coverage",
+    "agent_id": null,
+    "run_id": "3f954605-91af-4b79-a5b4-e114f3c196d8",
+    "correlation_id": "p11-03-cloud-run1",
+    "payload": {
+      "base_sha": "c3e68b6433ec1c2d39c39aea2dc8ae467a2bf279",
+      "head_sha": "7b2732a932c0af3a54a407f7b49cd60bdef8cfae",
+      "test_sha": "7b2732a932c0af3a54a407f7b49cd60bdef8cfae",
+      "attempt": 2,
+      "stage": "candidate",
+      "passed": false,
+      "exit_code": 124,
+      "failures": [
+        "test_timeout"
+      ],
+      "test_report": {
+        "command": [
+          "docker",
+          "run",
+          "--rm",
+          "-i",
+          "--pull=never",
+          "--network=none",
+          "--read-only",
+          "--cap-drop=ALL",
+          "--security-opt=no-new-privileges",
+          "--user=65534:65534",
+          "--pids-limit=32",
+          "--memory=128m",
+          "--cpus=1",
+          "--log-driver=none",
+          "--entrypoint",
+          "/usr/bin/env",
+          "python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64",
+          "-i",
+          "PATH=/usr/local/bin:/usr/bin:/bin",
+          "/usr/bin/timeout",
+          "--signal=KILL",
+          "5",
+          "python",
+          "-I",
+          "-S",
+          "-B",
+          "-c",
+          "import json, sys; exec(compile(json.loads(sys.stdin.readline()), sys.argv[0], 'exec'))",
+          "fixture_checks.py"
+        ],
+        "exit_code": 124
+      },
+      "reason": "rootless_docker_confirmed"
+    }
+  },
+  {
+    "sequence": 36,
+    "event_id": "b7efe88b-74b7-404a-8954-4f9530617a6f",
+    "timestamp": "2026-12-11T11:30:57.504417Z",
+    "type": "tool.started",
+    "task_id": "double-coverage",
+    "agent_id": "live-reviewer",
+    "run_id": "3f954605-91af-4b79-a5b4-e114f3c196d8",
+    "correlation_id": "p11-03-cloud-run1",
+    "payload": {
+      "operation": "review",
+      "provider": "claude-bridge",
+      "bridge_request_key": "32ca1948a65088f9c4bfae41d9ca1c81f11e64973b1673101a84cb931e3c895d"
+    }
+  },
+  {
+    "sequence": 37,
+    "event_id": "1ea902d2-843b-4cda-9fee-d53791e6f6bb",
+    "timestamp": "2026-12-11T11:31:55.268847Z",
+    "type": "tool.completed",
+    "task_id": "double-coverage",
+    "agent_id": "live-reviewer",
+    "run_id": "3f954605-91af-4b79-a5b4-e114f3c196d8",
+    "correlation_id": "p11-03-cloud-run1",
+    "payload": {
+      "operation": "review",
+      "provider": "claude-bridge",
+      "model": null,
+      "session_ref": "muse-adc-p11-watch-20261211-2018",
+      "usage": {
+        "calls": 1,
+        "input": {
+          "token_count": null
+        },
+        "output": {
+          "token_count": null
+        },
+        "cost_usd": "unknown"
+      },
+      "input_fields": [
+        "task_id",
+        "diff",
+        "criteria"
+      ],
+      "input_sha256": "ef22c8bd3ca0f74e857f9ffcad4edaa733368344942418091fae070523ad2b75"
+    }
+  },
+  {
+    "sequence": 38,
+    "event_id": "f723dbba-e44d-430c-85c3-a7527b9155de",
+    "timestamp": "2026-12-11T11:31:55.272417Z",
+    "type": "task.review.completed",
+    "task_id": "double-coverage",
+    "agent_id": "live-reviewer",
+    "run_id": "3f954605-91af-4b79-a5b4-e114f3c196d8",
+    "correlation_id": "p11-03-cloud-run1",
+    "payload": {
+      "verdict": "approved",
+      "base_sha": "c3e68b6433ec1c2d39c39aea2dc8ae467a2bf279",
+      "head_sha": "7b2732a932c0af3a54a407f7b49cd60bdef8cfae",
+      "attempt": 2,
+      "session_ref": "muse-adc-p11-watch-20261211-2018",
+      "input_fields": [
+        "task_id",
+        "diff",
+        "criteria"
+      ],
+      "input_sha256": "ef22c8bd3ca0f74e857f9ffcad4edaa733368344942418091fae070523ad2b75"
+    }
+  },
+  {
+    "sequence": 39,
+    "event_id": "ab2a1831-f609-4fc2-9d05-8e948acfcf99",
+    "timestamp": "2026-12-11T11:31:55.278115Z",
+    "type": "integration.completed",
+    "task_id": "double-coverage",
+    "agent_id": null,
+    "run_id": "3f954605-91af-4b79-a5b4-e114f3c196d8",
+    "correlation_id": "p11-03-cloud-run1",
+    "payload": {
+      "decision": "rejected",
+      "base_sha": "c3e68b6433ec1c2d39c39aea2dc8ae467a2bf279",
+      "head_sha": "7b2732a932c0af3a54a407f7b49cd60bdef8cfae",
+      "attempt": 2,
+      "evidence_refs": [
+        "8d3d11ba-49df-40f0-827a-d8dc0ac25ed2",
+        "f723dbba-e44d-430c-85c3-a7527b9155de"
+      ]
+    }
+  },
+  {
+    "sequence": 40,
+    "event_id": "034c2be8-5d6a-4ac9-be78-cdf1c3a9565b",
+    "timestamp": "2026-12-11T11:31:55.281703Z",
+    "type": "task.state.changed",
+    "task_id": "double-coverage",
+    "agent_id": "live-implementer",
+    "run_id": "3f954605-91af-4b79-a5b4-e114f3c196d8",
+    "correlation_id": "p11-03-cloud-run1",
+    "payload": {
+      "to": "BLOCKED",
+      "head_sha": "c3e68b6433ec1c2d39c39aea2dc8ae467a2bf279"
+    }
+  },
+  {
+    "sequence": 41,
+    "event_id": "c01e5684-104e-49a3-9f1f-453d11a886fe",
+    "timestamp": "2026-12-11T11:31:55.282267Z",
+    "type": "run.checkpointed",
+    "task_id": "double-coverage",
+    "agent_id": null,
+    "run_id": "3f954605-91af-4b79-a5b4-e114f3c196d8",
+    "correlation_id": "p11-03-cloud-run1",
+    "payload": {
+      "state": "BLOCKED",
+      "head_sha": "c3e68b6433ec1c2d39c39aea2dc8ae467a2bf279",
+      "rework_limit": 1
+    }
+  }
+]

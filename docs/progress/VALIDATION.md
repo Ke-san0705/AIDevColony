@@ -713,3 +713,7 @@ fixture の HEAD と追跡中の作業ツリーが変わらず、クローンも
 `BLOCKED`。本人の確認待ちの本番切替（代替起動ジョブ停止・本番 DB 配置・worker 常駐開始・
 旧経路停止）と、本番同期・競合検知の実地確認および VM 置換後の復旧は `NOT_RUN`。
 [監視側の実施記録](../OPERATIONS.md#監視側の実施記録雛形)
+
+## P11-03 Codex Cloud 最小実証（2026-12-11）
+
+Issue #111 の [判定と証拠](evidence/p11-03-cloud-run1/README.md)。`adult-boundary` で、ADC が検出した課題に対し、マルの `claude-bridge` と Codex Cloud の `codex-bridge` が別セッションとして記録された。候補および統合後の検証理由は `rootless_docker_confirmed`。`double-coverage` は検証タイムアウトで統合不成立。P11 用の UI 照合と、橋渡し待ちからの stop・再開の通し確認は未判定。
