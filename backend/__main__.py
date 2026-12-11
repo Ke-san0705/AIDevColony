@@ -9,8 +9,14 @@ from contextlib import nullcontext
 from dataclasses import asdict
 from pathlib import Path
 
+from backend.bridge_adapter import BRIDGE_PROVIDERS
 from backend.demo import IMPLEMENTER, PROJECT, seed_demo
-from backend.discovery import AC03_SCENARIO, COMPARISON_SCENARIO, run_discovery
+from backend.discovery import (
+    AC03_SCENARIO,
+    COMPARISON_SCENARIO,
+    DiscoveryAdapters,
+    run_discovery,
+)
 from backend.event_store import EventStore
 from backend.live import LIVE_MODE, run_live_sessions
 from backend.mock_adapter import DEMO_MODE, DEMO_TASKS
@@ -79,6 +85,10 @@ def main() -> int:
     discover.add_argument("--db", type=Path, required=True)
     discover.add_argument("--policy", type=Path, required=True)
     discover.add_argument("--scenario", choices=("default", AC03_SCENARIO, COMPARISON_SCENARIO), default="default")
+    for role in ("planner", "implementer", "reviewer"):
+        discover.add_argument(f"--{role}-adapter", choices=("gemini", *BRIDGE_PROVIDERS),
+                              default="gemini", help=f"provider for the fixture {role}")
+    discover.add_argument("--bridge-dir", type=Path, help="queue directory (default: bridge beside --db)")
     discover.add_argument("--delivery-id", help="stable run identifier to reuse on redelivery")
     discover.add_argument("--evidence", type=Path, required=True, help="new directory for the fixture Git history")
     serve = commands.add_parser("serve", help="serve the local read-only API")
@@ -130,6 +140,10 @@ def main() -> int:
             elif args.command == "live-discover":
                 result = run_discovery(
                     store, policy, args.evidence, delivery_id=args.delivery_id, scenario=args.scenario,
+                    adapters=DiscoveryAdapters(
+                        args.planner_adapter, args.implementer_adapter, args.reviewer_adapter,
+                        args.bridge_dir,
+                    ),
                 )
                 exit_code = int("status" in result or len(result["completed"]) != result["discovered"])
             else:
