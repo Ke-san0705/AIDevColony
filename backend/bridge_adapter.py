@@ -73,7 +73,7 @@ class BridgeResult(StrictModel):
     idempotency_key: str
     status: Literal["ok", "error"]
     value: ProposalValue | PatchValue | ReviewValue | None
-    provider: BridgeProvider
+    provider: BridgeProvider | Literal["claude-code-cli"]
     model: str | None = Field(default=None, min_length=1)
     session_ref: str | None = Field(default=None, min_length=1)
     completed_at: AwareDatetime
@@ -180,7 +180,49 @@ def validate_result(
     return result
 
 
-class BridgeAdapter:
+class StructuredAdapter:
+    """Shared request payloads and strict result conversion."""
+
+    @staticmethod
+    def _result(result, value):
+        return ProviderResult(
+            value, Usage(**result.usage.model_dump(exclude={"cost"}), cost_usd=result.usage.cost),
+            result.model, result.provider, result.session_ref,
+        )
+
+    def propose(self, agent_id: str, goal: str, *, timeout_seconds: float,
+                task_id: str | None = None, attempt: int = 1) -> ProviderResult[Proposal]:
+        result = self._call("propose", agent_id, task_id or sha256(goal.encode()).hexdigest(),
+                            attempt, {"goal": goal}, ProposalValue, timeout_seconds)
+        value = result.value
+        return self._result(result, Proposal(value.task_id, value.dedupe_key, tuple(value.criteria)))
+
+    def implement(self, agent_id: str, task_id: str, base: str, feedback: Review | None, *,
+                  timeout_seconds: float, criteria: tuple[str, ...] = (),
+                  attempt: int = 1) -> ProviderResult[Patch]:
+        if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", base):
+            raise BridgeError("bridge base must be a fixture commit reference")
+        payload = {
+            "task_id": task_id, "base": base, "criteria": list(criteria),
+            "feedback": feedback.summary if feedback is not None else None,
+            "allowed_paths": list(self.allowed_paths),
+        }
+        result = self._call("implement", agent_id, task_id, attempt, payload, PatchValue, timeout_seconds)
+        return self._result(result, Patch(result.value.diff, tuple(result.value.changed_files)))
+
+    def review(self, agent_id: str, task_id: str, candidate: Patch, *, timeout_seconds: float,
+               criteria: tuple[str, ...] = (), attempt: int = 1) -> ProviderResult[Review]:
+        # The trusted runner can normalize a submitted edit to an empty
+        # candidate diff. It still goes through review and verification.
+        if candidate.diff:
+            validate_patch(PatchValue(diff=candidate.diff, changed_files=list(candidate.changed_files)),
+                           self.allowed_paths)
+        payload = {"task_id": task_id, "diff": candidate.diff, "criteria": list(criteria)}
+        result = self._call("review", agent_id, task_id, attempt, payload, ReviewValue, timeout_seconds)
+        return self._result(result, Review(**result.value.model_dump()))
+
+
+class BridgeAdapter(StructuredAdapter):
     def __init__(
         self, queue: Path, provider: BridgeProvider, *, allowed_paths: tuple[str, ...],
         poll_seconds: float = 0.1,
@@ -274,41 +316,3 @@ class BridgeAdapter:
         if result.status == "error":
             raise BridgeError("bridge execution failed")
         return result
-
-    @staticmethod
-    def _result(result, value):
-        return ProviderResult(
-            value, Usage(**result.usage.model_dump(exclude={"cost"}), cost_usd=result.usage.cost),
-            result.model, result.provider, result.session_ref,
-        )
-
-    def propose(self, agent_id: str, goal: str, *, timeout_seconds: float,
-                task_id: str | None = None, attempt: int = 1) -> ProviderResult[Proposal]:
-        result = self._call("propose", agent_id, task_id or sha256(goal.encode()).hexdigest(),
-                            attempt, {"goal": goal}, ProposalValue, timeout_seconds)
-        value = result.value
-        return self._result(result, Proposal(value.task_id, value.dedupe_key, tuple(value.criteria)))
-
-    def implement(self, agent_id: str, task_id: str, base: str, feedback: Review | None, *,
-                  timeout_seconds: float, criteria: tuple[str, ...] = (),
-                  attempt: int = 1) -> ProviderResult[Patch]:
-        if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", base):
-            raise BridgeError("bridge base must be a fixture commit reference")
-        payload = {
-            "task_id": task_id, "base": base, "criteria": list(criteria),
-            "feedback": feedback.summary if feedback is not None else None,
-            "allowed_paths": list(self.allowed_paths),
-        }
-        result = self._call("implement", agent_id, task_id, attempt, payload, PatchValue, timeout_seconds)
-        return self._result(result, Patch(result.value.diff, tuple(result.value.changed_files)))
-
-    def review(self, agent_id: str, task_id: str, candidate: Patch, *, timeout_seconds: float,
-               criteria: tuple[str, ...] = (), attempt: int = 1) -> ProviderResult[Review]:
-        # The trusted runner can normalize a submitted edit to an empty
-        # candidate diff. It still goes through review and verification.
-        if candidate.diff:
-            validate_patch(PatchValue(diff=candidate.diff, changed_files=list(candidate.changed_files)),
-                           self.allowed_paths)
-        payload = {"task_id": task_id, "diff": candidate.diff, "criteria": list(criteria)}
-        result = self._call("review", agent_id, task_id, attempt, payload, ReviewValue, timeout_seconds)
-        return self._result(result, Review(**result.value.model_dump()))

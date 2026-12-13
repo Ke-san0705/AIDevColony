@@ -6,6 +6,8 @@ import json
 import os
 import shutil
 import subprocess
+import sys
+import tomllib
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
@@ -18,7 +20,10 @@ from time import monotonic, sleep
 from typing import Literal
 from uuid import uuid4
 
-from backend.bridge_adapter import BRIDGE_PROVIDERS, BridgeAdapter, BridgeError, BridgeProvider, bridge_key
+from backend.bridge_adapter import (
+    BRIDGE_PROVIDERS, BridgeAdapter, BridgeError, BridgeProvider, StructuredAdapter, bridge_key,
+)
+from backend.cli_adapter import CLI, CliAdapter, CliError
 from backend.demo import BRANCH, REPOSITORY, ROOT, SOURCE_PATH, usage_payload
 from backend.event_store import EventStore
 from backend.events import Event, EventDraft, EventType, JsonValue
@@ -238,10 +243,22 @@ class DiscoveryAdapters:
 
     planner: BridgeProvider | Literal["gemini"] = "gemini"
     implementer: BridgeProvider | Literal["gemini"] = "gemini"
-    reviewer: BridgeProvider | Literal["gemini"] = "gemini"
+    reviewer: BridgeProvider | Literal["gemini", "claude-code-cli"] = "gemini"
     queue: Path | None = None
 
-    def create(self, database: Path, paths: tuple[str, ...]) -> dict[str, BridgeAdapter]:
+    @classmethod
+    def load(cls, path: Path | None, queue: Path | None, **overrides):
+        config = tomllib.loads(path.read_text(encoding="utf-8")) if path else {}
+        config.update({key: value for key, value in overrides.items() if value is not None})
+        for role, provider in config.items():
+            if role not in ("planner", "implementer", "reviewer") or (
+                provider not in ("gemini", *BRIDGE_PROVIDERS)
+                and not (role == "reviewer" and provider == CLI)
+            ):
+                raise ValueError("invalid provider assignment")
+        return cls(queue=queue, **config)
+
+    def create(self, database: Path, paths: tuple[str, ...]) -> dict[str, StructuredAdapter]:
         return {
             role: BridgeAdapter(self.queue or database.resolve().parent / "bridge", provider,
                                 allowed_paths=paths)
@@ -319,6 +336,9 @@ def run_discovery(
     except ProviderTimeout:
         result = {"mode": "live", "correlation_id": delivery_id, "status": "stopped",
                   "reason": "provider_or_tick_timeout"}
+    except CliError as error:
+        result = {"mode": "live", "correlation_id": delivery_id, "status": "stopped",
+                  "reason": str(error)}
     except BridgeError:
         result = {"mode": "live", "correlation_id": delivery_id, "status": "stopped",
                   "reason": "bridge_result_rejected"}
@@ -431,11 +451,27 @@ def _discover(
     if comparison:
         retries = 0
 
+    @contextmanager
+    def running():
+        # Serialize process launch with pause/stop, never the provider wait.
+        with store._transaction(write=True) as db:
+            state = db.execute("SELECT state FROM projects WHERE project_id = ?", (PROJECT,)).fetchone()
+            interrupted = db.execute(
+                """SELECT 1 FROM events WHERE project_id = ? AND sequence > ?
+                   AND source = 'local_operator' AND type = 'system.paused' LIMIT 1""",
+                (PROJECT, cursor),
+            ).fetchone()
+            if interrupted or not state or state["state"] != OrganizationState.RUNNING:
+                raise ExecutionStopped("project is not running")
+            yield
+
     for finding in findings:
         # Each finding has its own finite tick and reservation, sharing the daily budget.
         tick_id = f"discovery:{correlation_id}:{finding.key}"
         comparison_reservation = None
-        with store._atomic_write():
+        with store._atomic_write() as db:
+            cursor = db.execute("SELECT COALESCE(MAX(sequence), 0) FROM events WHERE project_id = ?",
+                                (PROJECT,)).fetchone()[0]
             reservation = control.reserve(tick_id, operation, provider_calls=(3 + retries * 2) * model_count)
             if comparison:
                 comparison_reservation = control.reserve(tick_id, operation, provider_calls=2 * model_count)
@@ -555,6 +591,24 @@ def _discover(
 
         try:
             bridges = adapters.create(db_path, (finding.path,))
+            if adapters.reviewer == CLI:
+                cli = CliAdapter(allowed_paths=(finding.path,), guard=running)
+                bridges["reviewer"] = cli
+                if base_sha is None:
+                    status = "unavailable"
+                    try:
+                        cli.detect(remaining())
+                        status = "logged_in"
+                    except CliError as error:
+                        status = str(error)
+                        if status == "cli_not_logged_in":
+                            print("Run claude auth login on your PC.", file=sys.stderr)
+                        raise
+                    finally:
+                        print(f"{CLI}: {status}", file=sys.stderr)
+                        emit(EventType.TOOL_COMPLETED, {
+                            "operation": "auth_status", "provider": CLI, "status": status,
+                        }, reviewer)
             recover_candidates(pool, emit, remaining)
             if base_sha is None:
                 base_sha = _initialize_evidence(evidence, baseline)
