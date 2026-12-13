@@ -1,6 +1,10 @@
 # python -m backend live-discover ... --providers backend/providers.example.toml
 # Omitted roles use Gemini. Explicit command-line assignments take precedence.
-reviewer = "claude-code-cli"
+# Run codex login separately and choose ChatGPT. API key login blocks startup.
+# Requires a Git checkout and Codex exec with --ignore-user-config and --ignore-rules.
+reviewer = "codex-cli"
+
+# Alternatively, replace the reviewer line with reviewer = "claude-code-cli".
 
 # Requires a current Claude Code CLI with --restricted and auth status --json.
 # Sign in separately with claude auth login. Disable paid extra usage in your

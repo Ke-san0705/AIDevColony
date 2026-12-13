@@ -23,7 +23,7 @@ from uuid import uuid4
 from backend.bridge_adapter import (
     BRIDGE_PROVIDERS, BridgeAdapter, BridgeError, BridgeProvider, StructuredAdapter, bridge_key,
 )
-from backend.cli_adapter import CLI, CliAdapter, CliError
+from backend.cli_adapter import CLI_PROVIDERS, CODEX, CliAdapter, CliError, CodexCliAdapter
 from backend.demo import BRANCH, REPOSITORY, ROOT, SOURCE_PATH, usage_payload
 from backend.event_store import EventStore
 from backend.events import Event, EventDraft, EventType, JsonValue
@@ -243,7 +243,7 @@ class DiscoveryAdapters:
 
     planner: BridgeProvider | Literal["gemini"] = "gemini"
     implementer: BridgeProvider | Literal["gemini"] = "gemini"
-    reviewer: BridgeProvider | Literal["gemini", "claude-code-cli"] = "gemini"
+    reviewer: BridgeProvider | Literal["gemini", "claude-code-cli", "codex-cli"] = "gemini"
     queue: Path | None = None
 
     @classmethod
@@ -253,7 +253,7 @@ class DiscoveryAdapters:
         for role, provider in config.items():
             if role not in ("planner", "implementer", "reviewer") or (
                 provider not in ("gemini", *BRIDGE_PROVIDERS)
-                and not (role == "reviewer" and provider == CLI)
+                and not (role == "reviewer" and provider in CLI_PROVIDERS)
             ):
                 raise ValueError("invalid provider assignment")
         return cls(queue=queue, **config)
@@ -591,8 +591,9 @@ def _discover(
 
         try:
             bridges = adapters.create(db_path, (finding.path,))
-            if adapters.reviewer == CLI:
-                cli = CliAdapter(allowed_paths=(finding.path,), guard=running)
+            if adapters.reviewer in CLI_PROVIDERS:
+                adapter = CodexCliAdapter if adapters.reviewer == CODEX else CliAdapter
+                cli = adapter(allowed_paths=(finding.path,), guard=running)
                 bridges["reviewer"] = cli
                 if base_sha is None:
                     status = "unavailable"
@@ -601,13 +602,16 @@ def _discover(
                         status = "logged_in"
                     except CliError as error:
                         status = str(error)
-                        if status == "cli_not_logged_in":
+                        if cli.provider == CODEX and status in ("cli_not_logged_in", "cli_api_key"):
+                            print("Run codex login on your PC and sign in with ChatGPT. "
+                                  "https://developers.openai.com/codex/auth/", file=sys.stderr)
+                        elif status == "cli_not_logged_in":
                             print("Run claude auth login on your PC.", file=sys.stderr)
                         raise
                     finally:
-                        print(f"{CLI}: {status}", file=sys.stderr)
+                        print(f"{cli.provider}: {status}", file=sys.stderr)
                         emit(EventType.TOOL_COMPLETED, {
-                            "operation": "auth_status", "provider": CLI, "status": status,
+                            "operation": "auth_status", "provider": cli.provider, "status": status,
                         }, reviewer)
             recover_candidates(pool, emit, remaining)
             if base_sha is None:

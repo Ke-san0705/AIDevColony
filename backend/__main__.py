@@ -10,7 +10,7 @@ from dataclasses import asdict
 from pathlib import Path
 
 from backend.bridge_adapter import BRIDGE_PROVIDERS
-from backend.cli_adapter import CLI
+from backend.cli_adapter import CLI_PROVIDERS
 from backend.demo import IMPLEMENTER, PROJECT, seed_demo
 from backend.discovery import (
     AC03_SCENARIO,
@@ -87,7 +87,7 @@ def main() -> int:
     discover.add_argument("--policy", type=Path, required=True)
     discover.add_argument("--scenario", choices=("default", AC03_SCENARIO, COMPARISON_SCENARIO), default="default")
     for role in ("planner", "implementer", "reviewer"):
-        choices = ("gemini", *BRIDGE_PROVIDERS) + ((CLI,) if role == "reviewer" else ())
+        choices = ("gemini", *BRIDGE_PROVIDERS) + (CLI_PROVIDERS if role == "reviewer" else ())
         discover.add_argument(f"--{role}-adapter", choices=choices, help=f"provider for the fixture {role}")
     discover.add_argument("--providers", type=Path, help="fixture role assignments (TOML)")
     discover.add_argument("--bridge-dir", type=Path, help="queue directory (default: bridge beside --db)")

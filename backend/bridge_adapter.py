@@ -73,7 +73,7 @@ class BridgeResult(StrictModel):
     idempotency_key: str
     status: Literal["ok", "error"]
     value: ProposalValue | PatchValue | ReviewValue | None
-    provider: BridgeProvider | Literal["claude-code-cli"]
+    provider: BridgeProvider | Literal["claude-code-cli", "codex-cli"]
     model: str | None = Field(default=None, min_length=1)
     session_ref: str | None = Field(default=None, min_length=1)
     completed_at: AwareDatetime
