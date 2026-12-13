@@ -10,6 +10,7 @@ from dataclasses import asdict
 from pathlib import Path
 
 from backend.bridge_adapter import BRIDGE_PROVIDERS
+from backend.cli_adapter import CLI
 from backend.demo import IMPLEMENTER, PROJECT, seed_demo
 from backend.discovery import (
     AC03_SCENARIO,
@@ -86,8 +87,9 @@ def main() -> int:
     discover.add_argument("--policy", type=Path, required=True)
     discover.add_argument("--scenario", choices=("default", AC03_SCENARIO, COMPARISON_SCENARIO), default="default")
     for role in ("planner", "implementer", "reviewer"):
-        discover.add_argument(f"--{role}-adapter", choices=("gemini", *BRIDGE_PROVIDERS),
-                              default="gemini", help=f"provider for the fixture {role}")
+        choices = ("gemini", *BRIDGE_PROVIDERS) + ((CLI,) if role == "reviewer" else ())
+        discover.add_argument(f"--{role}-adapter", choices=choices, help=f"provider for the fixture {role}")
+    discover.add_argument("--providers", type=Path, help="fixture role assignments (TOML)")
     discover.add_argument("--bridge-dir", type=Path, help="queue directory (default: bridge beside --db)")
     discover.add_argument("--delivery-id", help="stable run identifier to reuse on redelivery")
     discover.add_argument("--evidence", type=Path, required=True, help="new directory for the fixture Git history")
@@ -141,9 +143,9 @@ def main() -> int:
             elif args.command == "live-discover":
                 result = run_discovery(
                     store, policy, args.evidence, delivery_id=args.delivery_id, scenario=args.scenario,
-                    adapters=DiscoveryAdapters(
-                        args.planner_adapter, args.implementer_adapter, args.reviewer_adapter,
-                        args.bridge_dir,
+                    adapters=DiscoveryAdapters.load(
+                        args.providers, args.bridge_dir, planner=args.planner_adapter,
+                        implementer=args.implementer_adapter, reviewer=args.reviewer_adapter,
                     ),
                 )
                 exit_code = int("status" in result or len(result["completed"]) != result["discovered"])

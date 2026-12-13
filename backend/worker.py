@@ -1,6 +1,5 @@
 """Resident demo scheduler and its lease-scoped, trusted child entry point."""
 
-import ctypes
 import fcntl
 import json
 import os
@@ -25,6 +24,7 @@ from backend.event_store import EventStore
 from backend.events import Event, EventType
 from backend.execution_control import BudgetExceeded, ExecutionControl, ExecutionStopped, Reservation
 from backend.mock_adapter import DEMO_MODE
+from backend.owned_process import OwnedProcess, enable_child_subreaper, reclaim_groups
 from backend.policy import Operation, PolicyConfig, PolicyDenied
 from backend.provider import Review
 from backend.state_machine import OrganizationState, TaskState
@@ -38,23 +38,12 @@ _POLL_SECONDS = 0.2
 DEFAULT_STATE_POLL_SECONDS = 1.0
 DEFAULT_TERM_GRACE_SECONDS = 10.0
 DEFAULT_PAUSE_DRAIN_SECONDS = 60.0
-_PR_SET_CHILD_SUBREAPER = 36
 # These events commit in the same transaction as project_command's state change.
 # Reading them in order also catches stop followed by resume between polls.
 _OPERATOR_EVENTS = """
     FROM events WHERE project_id = ? AND source = 'local_operator'
       AND type IN ('system.paused', 'system.resumed')
 """
-
-
-def _enable_child_subreaper() -> None:
-    # On Linux, orphaned members of an owned group are reparented here so
-    # the worker can waitpid them even when the group leader exits first.
-    if sys.platform == "linux":
-        libc = ctypes.CDLL(None, use_errno=True)
-        if libc.prctl(_PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) != 0:
-            error = ctypes.get_errno()
-            raise OSError(error, os.strerror(error))
 
 
 class WorkerAlreadyRunning(RuntimeError):
@@ -137,33 +126,12 @@ def run_worker_task(store: EventStore, project_id: str, policy: PolicyConfig, re
 
 
 @dataclass
-class OwnedChild:
-    process: subprocess.Popen[str]
-    process_group: int
+class OwnedChild(OwnedProcess):
     lease: Lease
     reservation: Reservation
     cycle_id: str
     attempt: int
     phases: list[LoopState]
-
-    def signal_group(self, sig: int) -> bool:
-        try:
-            os.killpg(self.process_group, sig)
-        except ProcessLookupError:
-            return False
-        return True
-
-    def group_reaped(self) -> bool:
-        if self.process.poll() is None:
-            return False
-        # Popen has waited for the leader. Only now reap adopted descendants
-        # from this group, without consuming another Popen's exit status.
-        try:
-            while os.waitpid(-self.process_group, os.WNOHANG)[0]:
-                pass
-        except ChildProcessError:
-            pass
-        return not self.signal_group(0)
 
 
 class Worker:
@@ -373,21 +341,7 @@ class Worker:
         self, reason: ReclaimReason, term_grace: float, children: tuple[OwnedChild, ...] | None = None,
     ) -> None:
         owned = tuple(self.children.values()) if children is None else children
-        pending = [child for child in owned if not child.group_reaped()]
-        for child in pending:
-            child.signal_group(signal.SIGTERM)
-        deadline = monotonic() + term_grace
-        while pending and monotonic() < deadline:
-            pending = [child for child in pending if not child.group_reaped()]
-            if pending:
-                sleep(min(_POLL_SECONDS, max(0, deadline - monotonic())))
-        for child in pending:
-            if not child.group_reaped() and child.signal_group(signal.SIGKILL):
-                print(f"worker: escalated owned process group {child.process_group} to SIGKILL", file=sys.stderr)
-        while pending:
-            pending = [child for child in pending if not child.group_reaped()]
-            if pending:
-                sleep(_POLL_SECONDS)
+        reclaim_groups(owned, term_grace)
         for child in owned:
             if child.process.stdout is not None:
                 child.process.stdout.close()
@@ -457,7 +411,7 @@ def run_worker(
         worker = None
         failed = False
         try:
-            _enable_child_subreaper()
+            enable_child_subreaper()
             worker = Worker(EventStore(db_path, reduce_tick), project_id, agent_id, policy,
                             policy_path.resolve(), lock.fileno())
             sync = None
