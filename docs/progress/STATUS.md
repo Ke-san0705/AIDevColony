@@ -220,3 +220,9 @@ python -m pytest
 - P9 開始（2026-12-11）：本人の方向指示（アイソメトリックなオフィス・ドールハウス、簡素なキャラクター、会社フロアのイメージ）を受け、設計書 docs/design/p9-design-2026-12-11.md を作成。本人の standing rule（設計案ができたら即開発開始）により開始。フロントエンドのみの刷新で、Backend API・イベント契約 v1 は変更しない。実状態と矛盾する演出は禁止（AC-09 真正性を維持）
 
 - **P9 完了（2026-12-11）**：#95（PR #98）のアイソメトリック描画、#96（PR #99）の状態連動キャラクター、#97 のレスポンシブ調整・回帰検証を実施。375px／1440px の表示、操作領域44px以上、文字コントラスト比4.5:1以上を確認。スクリーンショットと DEMO DB の照合は [P9-03 の証拠記録](evidence/p9-03/README.md) を参照。実状態 DB での最終照合はマージ後に監視側が行う。
+
+## P10〜P12
+
+- **P10 箱庭UI再設計 完了（2026-12-11）**：回廊型レイアウト・中央ラウンジ・外周6室、部屋色統一、部屋名のみマップ表示しAI名・状態は別UI一覧、大きな丸い頭に小さな体・服色区別・8方向のキャラクター、部屋専用作業アニメーション（#101〜#104全てマージ・クローズ）。常駐worker側への新UI反映は未実施（配置先更新手順の決定が残件）。
+- **P11 橋渡し方式最小実証 部分成功（2026-12-11）**：#109・#110完了。#111はCodex Cloud環境で実施し、adult-boundaryはpropose→implement→隔離検証→review→統合まで成立、double-coverageは統合後検証のtest_timeoutでロールバック。UI撮影・照合とstop・再開通し確認は未判定。次手は本人判断待ち。
+- **P12 BYO最小実証 成功（2026-12-14）**：#116 CliAdapter（Claude Code CLI reviewer、PR #118）、#119 Codex CLI対応追加（PR #120）マージ済み。#117実証は本人のPCのWSL2＋Ubuntu上で、planner=claude-bridge／implementer=codex-bridge（マル中継）／reviewer=codex-cli（ChatGPT Plusログイン、Codex CLI v0.177.4）で実施し、2課題（adult-boundary、double-coverage）とも一続きに完了。reviewは実Codex CLI経由（provider=codex-cli、session_ref=thread_id、strict検証通過）、docker隔離検証合格、費用発生なし。判定条件6点中5点達成、UI表示確認（判定4）は未判定。Claude Code CLI経路は無料プランでログイン不可のため未実証（有料プラン利用者向けに残置）。
