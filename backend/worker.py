@@ -1,6 +1,5 @@
 """Resident demo scheduler and its lease-scoped, trusted child entry point."""
 
-import fcntl
 import json
 import os
 import signal
@@ -23,8 +22,9 @@ from backend.demo import IMPLEMENTER, REVIEWER, is_seeded_task, read_fixture, re
 from backend.event_store import EventStore
 from backend.events import Event, EventType
 from backend.execution_control import BudgetExceeded, ExecutionControl, ExecutionStopped, Reservation
+from backend.file_lock import exclusive
 from backend.mock_adapter import DEMO_MODE
-from backend.owned_process import OwnedProcess, enable_child_subreaper, reclaim_groups
+from backend.owned_process import OwnedProcess, reclaim_groups, spawn_owned
 from backend.policy import Operation, PolicyConfig, PolicyDenied
 from backend.provider import Review
 from backend.state_machine import OrganizationState, TaskState
@@ -223,18 +223,18 @@ class Worker:
             "attempt": attempt, "feedback": feedback,
         })
         try:
-            process = subprocess.Popen(
+            owned = spawn_owned(
                 [sys.executable, "-m", "backend", "worker-task", "--db", str(self.store.path),
                  "--project", self.project_id, "--policy", str(self.policy_path), "--", request],
-                stdout=subprocess.PIPE, text=True, start_new_session=True,
+                stdout=subprocess.PIPE, text=True,
                 pass_fds=(self.lock_fd,),
             )
         except OSError:
             self._retry_wait(lease)
             self.control.release(reservation.reservation_id)
             raise
-        self.children[process.pid] = OwnedChild(
-            process, process.pid, lease, reservation, cycle_id, attempt,
+        self.children[owned.process.pid] = OwnedChild(
+            owned.process, owned.process_group, lease, reservation, cycle_id, attempt,
             phases if phases is not None else [LoopState.DISCOVER, LoopState.DELIBERATE, LoopState.PLAN],
         )
 
@@ -398,7 +398,7 @@ def run_worker(
         raise FileNotFoundError
     with db_path.with_name(f"{db_path.name}.worker.lock").open("a") as lock, ExitStack() as resources:
         try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            exclusive(lock)
         except BlockingIOError as error:
             raise WorkerAlreadyRunning from error
         stopping = False
@@ -411,7 +411,6 @@ def run_worker(
         worker = None
         failed = False
         try:
-            enable_child_subreaper()
             worker = Worker(EventStore(db_path, reduce_tick), project_id, agent_id, policy,
                             policy_path.resolve(), lock.fileno())
             sync = None

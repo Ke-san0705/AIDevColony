@@ -4,6 +4,7 @@ import json
 import logging
 import os
 import subprocess
+import sys
 from pathlib import Path
 from time import monotonic
 from uuid import uuid4
@@ -55,6 +56,8 @@ def _blocked(
 def verify_fixture(
     snapshot: tuple[str, list], timeout: float, *, require_coverage: bool,
 ) -> tuple[TestReport, list[str]]:
+    if sys.platform != "linux":
+        return _blocked("isolation_unavailable_on_platform")
     deadline = monotonic() + min(timeout, TEST_TIMEOUT_SECONDS)
     # Support the standard rootless socket and the managed local socket used
     # by Cloud. Explicit endpoints avoid saved contexts and remote daemons.
