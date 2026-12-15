@@ -1,5 +1,6 @@
 """Build on the target OS with Python 3.12 and Node.js 24."""
 
+import os
 import shutil
 import subprocess
 import sys
@@ -18,9 +19,9 @@ def build():
         sys.executable, "-m", "PyInstaller", "--clean", "--noconfirm",
         "--onefile", "--windowed", "--name", "AIDevColony", "--specpath", "build",
         "--paths", str(ROOT),
-        "--add-data", f"{ROOT / 'frontend/dist'}:frontend/dist",
-        "--add-data", f"{ROOT / 'backend/schema.sql'}:backend",
-        "--add-data", f"{ROOT / 'backend/policy.toml'}:backend",
+        "--add-data", f"{ROOT / 'frontend/dist'}{os.pathsep}frontend/dist",
+        "--add-data", f"{ROOT / 'backend/schema.sql'}{os.pathsep}backend",
+        "--add-data", f"{ROOT / 'backend/policy.toml'}{os.pathsep}backend",
         "backend/desktop.py",
     ], check=True, cwd=ROOT)
 
