@@ -1,4 +1,5 @@
 """Desktop-only practice review. No checkout, integration or arbitrary prompts."""
+import logging
 import os
 import subprocess
 import sys
@@ -28,6 +29,7 @@ from backend.isolation_runner import BLOCKED, verify_fixture
 from backend.mock_adapter import BUG_TASK, MockAdapter
 from backend.policy import Operation, load_policy
 from backend.provider import Patch, ProviderTimeout
+from backend.provider_registry import CLI_PROVIDERS, REGISTRY
 from backend.state_machine import OrganizationState
 from backend.tick import reduce_tick
 
@@ -82,6 +84,7 @@ class DesktopCodex(CodexCliAdapter):
 
 
 ADAPTERS = {CODEX: DesktopCodex, CLI: CliAdapter}
+logger = logging.getLogger(__name__)
 
 
 def reason(error):
@@ -90,11 +93,14 @@ def reason(error):
     return {
         "cli_missing": "missing", "cli_not_logged_in": "logout",
         "cli_api_key": "key", "cli_subscription_required": "unconfirmed",
-        "cli_limit": "limit",
+        "cli_limit": "limit", "cli_status_failed": "unconfirmed",
     }.get(str(error), "failed")
 
 
 def inspect(provider):
+    descriptor = REGISTRY[provider]
+    if descriptor.state == "removed":
+        return dict(provider=provider, version=None, status="removed")
     adapter = ADAPTERS[provider](allowed_paths=(SOURCE_PATH,))
     try:
         version = adapter.version()
@@ -105,7 +111,23 @@ def inspect(provider):
         status = "ready"
     except (CliError, ProviderTimeout) as error:
         status = reason(error)
+        logger.warning("%s auth_status=%s", provider, status)
     return dict(provider=provider, version=version, status=status)
+
+
+def detect_reviewers():
+    for provider in CLI_PROVIDERS:
+        descriptor = REGISTRY[provider]
+        if "review" not in descriptor.operations or descriptor.auth != "subscription":
+            continue
+        result = inspect(provider)
+        warning = descriptor.notice()
+        if result["status"] not in ("missing", "removed") and not descriptor.verified_version(result["version"]):
+            warning = f"未確認バージョンです。{warning}"
+        if warning:
+            logger.warning("%s %s", provider, warning)
+        yield dict(**result, name=descriptor.name, login=descriptor.login, warning=warning,
+                   state=descriptor.state, successor=descriptor.successor)
 
 
 class Wizard:
@@ -120,6 +142,14 @@ class Wizard:
         except (OSError, ValueError):
             return None
 
+    def settings(self):
+        provider = self.saved()
+        result = {"reviewer": provider}
+        if provider and (notice := REGISTRY[provider].notice()):
+            logger.warning("%s", notice)
+            result["warning"] = notice
+        return result
+
     @contextmanager
     def running(self):
         with self.store._transaction() as db:
@@ -132,6 +162,12 @@ class Wizard:
         if not self.lock.acquire(blocking=False):
             return {"status": "busy"}
         try:
+            descriptor = REGISTRY[assignment.reviewer]
+            if descriptor.state == "removed":
+                logger.warning("%s", descriptor.notice())
+                return {"status": "removed", "warning": descriptor.notice()}
+            if "review" not in descriptor.operations or descriptor.auth != "subscription":
+                return {"status": "unconfirmed"}
             adapter = ADAPTERS[assignment.reviewer](allowed_paths=(SOURCE_PATH,), guard=self.running)
             adapter.detect(10)
             self.path.parent.mkdir(exist_ok=True)
@@ -147,6 +183,7 @@ class Wizard:
             finally:
                 control.release(reservation.reservation_id)
         except (CliError, ProviderTimeout) as error:
+            logger.warning("%s practice=%s", assignment.reviewer, reason(error))
             return {"status": reason(error)}
         except ExecutionStopped:
             return {"status": "stopped"}

@@ -25,9 +25,9 @@ from backend.provider import (
     Review,
     Usage,
 )
+from backend.provider_registry import BRIDGE_PROVIDERS
 
 BridgeProvider = Literal["codex-bridge", "claude-bridge"]
-BRIDGE_PROVIDERS = ("codex-bridge", "claude-bridge")
 MAX_DIFF_BYTES = 16_384
 MAX_RESULT_BYTES = 128 * 1024
 
@@ -44,11 +44,11 @@ class StrictModel(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
 
 
-class BridgeUsage(StrictModel):
-    calls: int = Field(ge=1, le=1)
-    input_tokens: int | None = Field(ge=0)
-    output_tokens: int | None = Field(ge=0)
-    cost: Literal["unknown"]
+class BridgeUsage(BaseModel, strict=True, extra="ignore"):
+    calls: int = Field(default=1, ge=1, le=1)
+    input_tokens: int | None = Field(default=None, ge=0)
+    output_tokens: int | None = Field(default=None, ge=0)
+    cost: Literal["unknown"] = "unknown"
 
 
 class ProposalValue(StrictModel):
@@ -68,7 +68,7 @@ class ReviewValue(StrictModel):
     recommend_planner: bool = False
 
 
-class BridgeResult(StrictModel):
+class BridgeResult(BaseModel, strict=True, extra="ignore"):
     request_id: UUID
     idempotency_key: str
     status: Literal["ok", "error"]
@@ -77,7 +77,13 @@ class BridgeResult(StrictModel):
     model: str | None = Field(default=None, min_length=1)
     session_ref: str | None = Field(default=None, min_length=1)
     completed_at: AwareDatetime
-    usage: BridgeUsage
+    usage: BridgeUsage = Field(default_factory=BridgeUsage)
+
+    def transport_bytes(self) -> bytes:
+        # Forward only validated fields, never opaque extensions from the sender.
+        data = self.model_dump(mode="json", exclude_unset=True)
+        data["completed_at"] = self.completed_at.isoformat()
+        return json.dumps(data, ensure_ascii=False).encode()
 
 
 def atomic_write(path: Path, data: bytes) -> None:
@@ -167,7 +173,7 @@ def validate_result(
         str(result.request_id) != request["request_id"]
         or result.idempotency_key != request["idempotency_key"]
         or result.provider != request["provider"]
-        or not any(item and item.strip() for item in (result.model, result.session_ref))
+        or (result.session_ref is not None and not result.session_ref.strip())
         or result.completed_at < datetime.fromisoformat(request["created_at"])
     ):
         raise BridgeError("bridge result metadata does not match the request")
@@ -310,7 +316,7 @@ class BridgeAdapter(StructuredAdapter):
                     if not accepted_path.exists():
                         if datetime.now(UTC) >= deadline or monotonic() >= end:
                             raise ProviderTimeout("bridge call deadline reached")
-                        atomic_write(accepted_path, raw)
+                        atomic_write(accepted_path, result.transport_bytes())
                     break
             delay = min(self.poll_seconds, end - monotonic(), (deadline - datetime.now(UTC)).total_seconds())
             sleep(max(0, delay))

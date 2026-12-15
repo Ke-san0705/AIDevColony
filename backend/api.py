@@ -26,7 +26,7 @@ from backend.projection import ProjectView, project_events
 from backend.read_repository import AmbiguousEntity, Entity, ReadRepository
 from backend.state_machine import InvalidTransition
 from backend.tick import reduce_tick
-from backend.wizard import ADAPTERS, Assignment, Wizard, inspect
+from backend.wizard import Assignment, Wizard, detect_reviewers
 
 type JsonObject = dict[str, JsonValue]
 
@@ -335,11 +335,11 @@ def create_app(db_path: Path, bridge_dir: Path | None = None, *,
 
         @app.post("/api/desktop/settings", dependencies=local)
         def settings():
-            return {"reviewer": wizard.saved()}
+            return wizard.settings()
 
         @app.post("/api/desktop/detect", dependencies=local)
         def detect():
-            return [inspect(provider) for provider in ADAPTERS]
+            return list(detect_reviewers())
 
         @app.post("/api/desktop/practice", dependencies=local)
         def practice(body: Assignment):
