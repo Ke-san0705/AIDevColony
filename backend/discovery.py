@@ -7,7 +7,6 @@ import shutil
 import stat
 import subprocess
 import sys
-import tomllib
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
@@ -33,6 +32,7 @@ from backend.file_lock import directory_lock_fd, exclusive
 from backend.gemini_adapter import GEMINI_MODELS, GeminiAdapter, GeminiError, GeminiSession, review_input
 from backend.isolation_runner import BLOCKED as ISOLATION_BLOCKED, verify_fixture
 from backend.policy import Operation, PolicyConfig, PolicyDenied
+from backend.user_settings import load_settings
 from backend.provider_registry import REGISTRY, check_state
 from backend.provider import Patch, ProviderTimeout, Review, TestReport
 from backend.roles import record_handoff
@@ -293,7 +293,13 @@ class DiscoveryAdapters:
 
     @classmethod
     def load(cls, path: Path | None, queue: Path | None, **overrides):
-        config = tomllib.loads(path.read_text(encoding="utf-8")) if path else {}
+        if path is None:
+            return cls._configured({}, queue, overrides)
+        return load_settings(path, {"planner", "implementer", "reviewer"},
+                             lambda config: cls._configured(config, queue, overrides))
+
+    @classmethod
+    def _configured(cls, config, queue, overrides):
         # An override must not silently mask a retired provider in the file.
         for provider in config.values():
             if isinstance(provider, str) and provider in REGISTRY and REGISTRY[provider].state == "removed":

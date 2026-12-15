@@ -15,6 +15,7 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict
 
+from backend.user_settings import load_settings, save_wizard
 from backend.bridge_adapter import PatchValue, validate_patch
 from backend.cli_adapter import CLI, CODEX, DESKTOP_FLAGS, ApiKeyError, CliAdapter, CliError, CodexCliAdapter
 from backend.demo import BRANCH, IMPLEMENTER, PROJECT, REPOSITORY, SOURCE_PATH, record
@@ -138,7 +139,7 @@ class Wizard:
 
     def saved(self):
         try:
-            return Assignment.model_validate_json(self.path.read_bytes()).reviewer
+            return load_settings(self.path, {"reviewer"}, Assignment.model_validate).reviewer
         except (OSError, ValueError):
             return None
 
@@ -171,9 +172,7 @@ class Wizard:
             adapter = ADAPTERS[assignment.reviewer](allowed_paths=(SOURCE_PATH,), guard=self.running)
             adapter.detect(10)
             self.path.parent.mkdir(exist_ok=True)
-            pending = self.path.with_suffix(".tmp")
-            pending.write_text(assignment.model_dump_json(), encoding="utf-8")
-            pending.replace(self.path)
+            save_wizard(self.path, assignment)
             control = ExecutionControl(self.store, PROJECT, load_policy())
             run = str(uuid4())
             reservation = control.reserve(run, Operation(REPOSITORY, BRANCH, "provider_call"),

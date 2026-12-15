@@ -45,9 +45,12 @@ NonBlank = Annotated[str, StringConstraints(strict=True, strip_whitespace=True, 
 
 MAX_PAYLOAD_BYTES = 16 * 1024
 _CAMEL_BOUNDARY = re.compile(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
-_BLOCKED_KEY = re.compile(
+_CREDENTIAL_KEY = re.compile(
     r"(?:^|_)(?:password|passwd|secret|credential|credentials|authorization|"
-    r"cookie|api_key|private_key|access_key|token|prompt|reasoning|"
+    r"cookie|api_key|private_key|access_key|token)(?:_|$)"
+)
+_BLOCKED_KEY = re.compile(
+    r"(?:^|_)(?:prompt|reasoning|"
     r"chain_of_thought|raw_log|full_log|logs|stdout|stderr)(?:_|$)"
 )
 _SAFE_METADATA_KEYS = {"evidence_refs", "prompt_ref", "log_ref", "token_count"}
@@ -57,6 +60,27 @@ _CREDENTIAL_MARKER = re.compile(
     r"\b(?:github_pat_|gh[pousr]_|sk-)[A-Za-z0-9_-]{12,}",
     re.IGNORECASE,
 )
+
+
+def check_sensitive_fields(payload: dict, *, event: bool = True) -> None:
+    """Reject prohibited keys and credential markers without echoing values."""
+    pending: list[JsonValue] = [payload]
+    while pending:
+        value = pending.pop()
+        if isinstance(value, dict):
+            for key, item in value.items():
+                normalized = re.sub(r"[^a-z0-9]+", "_", _CAMEL_BOUNDARY.sub("_", key).lower())
+                if _CREDENTIAL_MARKER.search(key) or (
+                    normalized not in _SAFE_METADATA_KEYS and (
+                        _CREDENTIAL_KEY.search(normalized) or (event and _BLOCKED_KEY.search(normalized))
+                    )
+                ):
+                    raise ValueError("payload contains a prohibited key")
+                pending.append(item)
+        elif isinstance(value, list):
+            pending.extend(value)
+        elif isinstance(value, str) and _CREDENTIAL_MARKER.search(value):
+            raise ValueError("payload contains a credential marker")
 
 
 class EventDraft(BaseModel):
@@ -96,21 +120,7 @@ class EventDraft(BaseModel):
     @field_validator("payload")
     @classmethod
     def validate_payload(cls, payload: dict[str, JsonValue]) -> dict[str, JsonValue]:
-        pending: list[JsonValue] = [payload]
-        while pending:
-            value = pending.pop()
-            if isinstance(value, dict):
-                for key, item in value.items():
-                    normalized = re.sub(r"[^a-z0-9]+", "_", _CAMEL_BOUNDARY.sub("_", key).lower())
-                    if _CREDENTIAL_MARKER.search(key) or (
-                        normalized not in _SAFE_METADATA_KEYS and _BLOCKED_KEY.search(normalized)
-                    ):
-                        raise ValueError("payload contains a prohibited key")
-                    pending.append(item)
-            elif isinstance(value, list):
-                pending.extend(value)
-            elif isinstance(value, str) and _CREDENTIAL_MARKER.search(value):
-                raise ValueError("payload contains a credential marker")
+        check_sensitive_fields(payload)
 
         try:
             encoded = json.dumps(payload, ensure_ascii=False, allow_nan=False, separators=(",", ":"))

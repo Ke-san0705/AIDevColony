@@ -1,5 +1,3 @@
-BEGIN IMMEDIATE;
-
 CREATE TABLE IF NOT EXISTS policies (
     policy_id TEXT PRIMARY KEY NOT NULL,
     policy_version INTEGER NOT NULL CHECK (policy_version >= 1),
@@ -192,5 +190,3 @@ CREATE TABLE IF NOT EXISTS discovery_deliveries (
     result TEXT CHECK (json_valid(result) AND json_type(result) = 'object'),
     PRIMARY KEY (project_id, delivery_id)
 );
-
-COMMIT;

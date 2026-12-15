@@ -18,6 +18,8 @@ from backend.discovery import (
     DiscoveryAdapters,
     run_discovery,
 )
+from backend.db_version import NewerDatabase
+from backend.event_archive import ArchiveError, export_events, import_events
 from backend.event_store import EventStore
 from backend.live import LIVE_MODE, run_live_sessions
 from backend.mock_adapter import DEMO_MODE, DEMO_TASKS
@@ -97,6 +99,11 @@ def main() -> int:
     serve.add_argument("--db", type=Path, required=True)
     serve.add_argument("--bridge-dir", type=Path, help="queue directory (default: bridge beside --db)")
     serve.add_argument("--port", type=int, default=8765)
+    for action in ("export-events", "import-events"):
+        archive = commands.add_parser(action, help="transfer one project event history as JSONL")
+        archive.add_argument("--db", type=Path, required=True)
+        archive.add_argument("--project", required=True)
+        archive.add_argument("--file", type=Path, required=True)
     args = parser.parse_args()
     if args.command == "tick" and args.db is None and args.state_remote is None:
         run.error("--db is required unless --state-remote is set")
@@ -109,7 +116,12 @@ def main() -> int:
 
         from backend.api import create_app
 
-        uvicorn.run(create_app(args.db, args.bridge_dir), host="127.0.0.1", port=args.port, proxy_headers=False)
+        try:
+            app = create_app(args.db, args.bridge_dir)
+        except NewerDatabase as error:
+            print(str(error), file=sys.stderr)
+            return 1
+        uvicorn.run(app, host="127.0.0.1", port=args.port, proxy_headers=False)
         return 0
 
     mode = LIVE_MODE if args.command in {"live-sessions", "live-discover"} else DEMO_MODE
@@ -121,6 +133,12 @@ def main() -> int:
             raise FileNotFoundError
         if args.command == "restore-state":
             print(json.dumps({"state_tip": restore_database(args.state_remote, args.db)}))
+            return 0
+        if args.command in {"export-events", "import-events"}:
+            exporting = args.command == "export-events"
+            store = EventStore(args.db, reduce_tick, read_only=exporting)
+            transfer = export_events if exporting else import_events
+            print(json.dumps({"events": transfer(store, args.project, args.file)}))
             return 0
         policy = load_policy(args.policy)
         if args.command == "worker":
@@ -151,6 +169,9 @@ def main() -> int:
                 exit_code = int("status" in result or len(result["completed"]) != result["discovered"])
             else:
                 result = asdict(tick(store, args.project, args.agent, policy))
+    except (NewerDatabase, ArchiveError) as error:
+        print(str(error), file=sys.stderr)
+        return 1
     except (KeyError, ValueError, OSError, sqlite3.Error, RuntimeError, subprocess.SubprocessError) as error:
         print(json.dumps({"mode": mode, "error": type(error).__name__}),
               file=sys.stderr if args.command == "worker-task" else sys.stdout)

@@ -115,3 +115,17 @@ test('sends local commands and displays their audited results', async ({ page })
   expect(events.map((event: { payload: { command: string } }) => event.payload.command))
     .toEqual(['pause', 'resume', 'stop', 'set_goal']);
 });
+
+test('ignores unknown event types and payload additions while keeping later events', async ({ page }) => {
+  const response = await page.request.get('/api/projects/replay/events?after=0');
+  const json = await response.json();
+  json.events[0].type = 'future.addition';
+  json.events[1].payload.future = { note: 'future-only' };
+  await page.route('**/events?after=0', route => route.fulfill({ json }));
+  await page.goto('/');
+  const timeline = page.getByRole('region', { name: '時系列イベント' });
+  await expect(timeline.getByText('event-2', { exact: true })).toBeVisible();
+  await expect(timeline.getByText('event-1', { exact: true })).toHaveCount(0);
+  await expect(timeline).toContainText('event-8');
+  await expect(timeline).not.toContainText('future-only');
+});

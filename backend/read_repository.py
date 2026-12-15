@@ -5,6 +5,7 @@ from enum import Enum
 from pathlib import Path
 
 from backend.event_store import EventStore
+from backend.events import EventType
 from backend.tick import reduce_tick
 
 
@@ -50,6 +51,7 @@ class ReadRepository:
                 f"SELECT * FROM events WHERE {column} = ?" + scope + " ORDER BY project_id, sequence",
                 params,
             ))
+            evidence = [row for row in evidence if row["schema_version"] != 1 or row["type"] in EventType]
             projects = rows.keys() | {row["project_id"] for row in evidence}
             if not projects:
                 raise KeyError("unknown entity")

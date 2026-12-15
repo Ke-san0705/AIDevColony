@@ -160,7 +160,8 @@ export function useColony() {
           const page = await get<{ events: ColonyEvent[] }>(base + '/events?after=' + timelineCursor, signal);
           if (signal.aborted) return;
           // Keep the timeline at the same cursor as the displayed projection.
-          const events = page.events.filter(event => event.sequence <= snapshot.last_sync_cursor);
+          const events = page.events.filter(event =>
+            event.sequence <= snapshot.last_sync_cursor && Object.hasOwn(eventLabels, event.type));
           timelineCursor = snapshot.last_sync_cursor;
           setView(snapshot);
           setTimeline(previous => previous.concat(events));

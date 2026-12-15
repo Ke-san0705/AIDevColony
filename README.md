@@ -5,6 +5,7 @@
 - 設計書：[docs/DESIGN.md](docs/DESIGN.md)
 - アーキテクチャ決定：[docs/adr/adr-001-initial-architecture.md](docs/adr/adr-001-initial-architecture.md)
 - イベント契約：[docs/EVENT_SCHEMA.md](docs/EVENT_SCHEMA.md)
+- 更新と記録の移行：[設定・DB の控えと JSONL](docs/data-compatibility.md)
 - 進捗：[docs/progress/STATUS.md](docs/progress/STATUS.md)
 - バックログ：[docs/progress/BACKLOG.md](docs/progress/BACKLOG.md)
 - 受入基準の状態：[docs/progress/VALIDATION.md](docs/progress/VALIDATION.md)

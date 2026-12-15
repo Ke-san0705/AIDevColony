@@ -309,6 +309,8 @@ def project_events(events: Iterable[Event]) -> ProjectView:
     active_discussions: dict[tuple[str, str], str] = {}
 
     for event in events:
+        if event.type not in EventType:
+            continue
         if view.project_id is not None and event.project_id != view.project_id:
             raise ValueError("projection requires events from one project")
         if event.event_id in seen and seen[event.event_id] == event:

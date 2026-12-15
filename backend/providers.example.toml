@@ -1,3 +1,4 @@
+config_version = 1
 # python -m backend live-discover ... --providers backend/providers.example.toml
 # Omitted roles use Gemini. Explicit command-line assignments take precedence.
 # Run codex login separately and choose ChatGPT. API key login blocks startup.

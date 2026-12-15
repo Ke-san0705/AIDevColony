@@ -94,7 +94,7 @@ def test_practice(wizard, monkeypatch, provider, outcome, level):
     assert check.payload["reason"] == ("docker_cli_missing" if level == "L1" else "rootless_docker_confirmed")
     assert len(calls) == (4 if outcome == "key" else 5)
     assert Wizard(wizard.store.path).saved() == provider
-    assert json.loads(wizard.path.read_text()) == {"reviewer": provider}
+    assert json.loads(wizard.path.read_text()) == {"config_version": 1, "reviewer": provider}
     events = [event for event in wizard.store.read(PROJECT) if event.mode == "live"]
     assert "private" not in str(events)
     assert all(event.agent_id == provider for event in events)
