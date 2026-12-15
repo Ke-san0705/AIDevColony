@@ -22,7 +22,7 @@ def build():
         "--add-data", f"{ROOT / 'frontend/dist'}{os.pathsep}frontend/dist",
         "--add-data", f"{ROOT / 'backend/schema.sql'}{os.pathsep}backend",
         "--add-data", f"{ROOT / 'backend/policy.toml'}{os.pathsep}backend",
-        "--add-data", f"{ROOT / 'fixtures/demo-repo'}{os.pathsep}backend",
+        "--add-data", f"{ROOT / 'fixtures/demo-repo'}{os.pathsep}fixtures/demo-repo",
         "backend/desktop.py",
     ], check=True, cwd=ROOT)
 

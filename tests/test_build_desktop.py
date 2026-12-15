@@ -24,5 +24,5 @@ def test_pyinstaller_data_arguments(monkeypatch, root, separator):
         f"{root / 'frontend/dist'}{separator}frontend/dist",
         f"{root / 'backend/schema.sql'}{separator}backend",
         f"{root / 'backend/policy.toml'}{separator}backend",
-        f"{root / 'fixtures/demo-repo'}{separator}backend",
+        f"{root / 'fixtures/demo-repo'}{separator}fixtures/demo-repo",
     ]
