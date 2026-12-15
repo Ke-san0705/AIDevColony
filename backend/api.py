@@ -26,6 +26,7 @@ from backend.projection import ProjectView, project_events
 from backend.read_repository import AmbiguousEntity, Entity, ReadRepository
 from backend.state_machine import InvalidTransition
 from backend.tick import reduce_tick
+from backend.wizard import ADAPTERS, Assignment, Wizard, inspect
 
 type JsonObject = dict[str, JsonValue]
 
@@ -329,6 +330,21 @@ def create_app(db_path: Path, bridge_dir: Path | None = None, *,
     # PyInstaller sets __file__ under the extraction root; mirror the source layout.
     dist = Path(__file__).resolve().parents[1] / "frontend" / "dist"
     if on_exit is not None:
+        wizard = Wizard(db_path)
+        local = [Depends(require_local_command)]
+
+        @app.post("/api/desktop/settings", dependencies=local)
+        def settings():
+            return {"reviewer": wizard.saved()}
+
+        @app.post("/api/desktop/detect", dependencies=local)
+        def detect():
+            return [inspect(provider) for provider in ADAPTERS]
+
+        @app.post("/api/desktop/practice", dependencies=local)
+        def practice(body: Assignment):
+            return wizard.run(body)
+
         page = (dist / "index.html").read_text(encoding="utf-8")
 
         @app.get("/", include_in_schema=False)

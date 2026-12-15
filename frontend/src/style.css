@@ -147,3 +147,24 @@ summary { cursor: pointer; min-height: 44px; padding-block: 11px; }
 @media (max-width: 540px) {
   .agent-roster button { grid-template-columns: minmax(0, 1fr); }
 }
+
+.wizard, .detection {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+}
+.wizard {
+  padding: 14px 18px;
+  margin-bottom: 16px;
+  border: 1px solid #435b70;
+  border-radius: 10px;
+  background: #151f2b;
+  animation: wizard-in 200ms ease-out;
+}
+.wizard .primary { margin-left: auto; background: #ffe2a2; color: #101923; font-weight: 700; }
+.wizard .primary:disabled { color: #aec0d3; background: #223244; }
+.detection { width: 100%; min-height: 44px; border-bottom: 1px solid #304252; }
+.detection a { display: inline-flex; align-items: center; min-height: 44px; color: #a6e2cc; }
+@keyframes wizard-in { from { opacity: 0; transform: translateY(4px); } }
+@media (prefers-reduced-motion: reduce) { .wizard { animation: none; } }

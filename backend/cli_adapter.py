@@ -3,6 +3,7 @@
 import json
 import math
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -27,6 +28,7 @@ CLI_PROVIDERS = (CLI, CODEX)
 CODEX_FLAGS = ("exec", "--sandbox", "read-only", "--json", "--ephemeral",
                "--ignore-user-config", "--ignore-rules", "-c", 'approval_policy="never"',
                "-c", 'forced_login_method="chatgpt"', "-c", "project_doc_max_bytes=0", "-")
+DESKTOP_FLAGS = (*CODEX_FLAGS[:-1], "--skip-git-repo-check", "-")
 FIXTURE = ROOT / Path(SOURCE_PATH).parent
 FLAGS = ("-p", "--output-format", "json", "--permission-mode", "dontAsk",
          "--restricted", "--tools=", "--strict-mcp-config", "--disable-slash-commands",
@@ -35,6 +37,10 @@ FLAGS = ("-p", "--output-format", "json", "--permission-mode", "dontAsk",
 
 class CliError(RuntimeError):
     """Only fixed, public reason codes may cross the discovery boundary."""
+
+
+class ApiKeyError(CliError):
+    """A positively identified key route."""
 
 
 def _find_binary(name, paths):
@@ -61,12 +67,19 @@ def _cli_env(paths):
     return env
 
 
+def check_limit(output: bytes):
+    if re.search(rb"usage.limit|rate.limit|quota.exceeded|insufficient_quota|hit your .{0,50}limit|http 429",
+                 output, re.I):
+        raise CliError("cli_limit")
+
+
 class CliAdapter(StructuredAdapter):
     provider = CLI
     binary = "claude"
     extra_env = {"CLAUDE_CODE_RESTRICTED": "1", "CLAUDE_CODE_DISABLE_FILE_MENTIONS": "1"}
 
-    def __init__(self, *, allowed_paths: tuple[str, ...], guard=nullcontext):
+    def __init__(self, *, allowed_paths: tuple[str, ...], guard=nullcontext, on_execute=None):
+        self.on_execute = on_execute
         self.allowed_paths = allowed_paths
         self.guard = guard
 
@@ -139,7 +152,8 @@ class CliAdapter(StructuredAdapter):
         # arguments are permitted and the executable must not expand in cmd.
         if binary.lower().endswith(".cmd") and (
             any(ch in binary for ch in '%!^&|<>()"\r\n')
-            or args not in (FLAGS, CODEX_FLAGS, ("auth", "status", "--json"), ("login", "status"))
+            or args not in (FLAGS, CODEX_FLAGS, DESKTOP_FLAGS, ("--version",),
+                            ("auth", "status", "--json"), ("login", "status"))
         ):
             raise CliError("cli_launch_failed")
         env = {**_cli_env(paths), **self.extra_env}
@@ -162,9 +176,15 @@ class CliAdapter(StructuredAdapter):
             pass
         return child.returncode, output
 
+    def version(self):
+        code, output = self._run(("--version",), monotonic() + 5)
+        match = re.fullmatch(rb"(?:codex-cli )?(\d{1,6}\.\d{1,6}\.\d{1,6})(?: \(Claude Code\))?", output.strip())
+        return match[1].decode() if not code and match else None
+
     def _claude_json(self, args, end, data=b""):
         code, output = self._run(args, end, data)
         if code and args == FLAGS:
+            check_limit(output)
             raise CliError("cli_nonzero_exit")
         try:
             obj = json.loads(output)
@@ -172,16 +192,19 @@ class CliAdapter(StructuredAdapter):
                 raise ValueError
         except (ValueError, RecursionError):
             raise CliError("cli_nonzero_exit" if code else "cli_invalid_json") from None
+        if args == FLAGS and obj.get("is_error"):
+            check_limit(output)
         return code, obj
 
     def _detect(self, end):
         code, status = self._claude_json(("auth", "status", "--json"), end)
+        if status.get("authMethod") in ("api_key", "apiKey") or status.get("apiKeySource") not in (None, "none"):
+            raise ApiKeyError("cli_subscription_required")
         if status.get("loggedIn") is False:
             raise CliError("cli_not_logged_in")
         if code:
             raise CliError("cli_status_failed")
-        if (status.get("loggedIn") is not True or status.get("authMethod") != "claude.ai"
-                or status.get("apiKeySource") not in (None, "none")):
+        if status.get("loggedIn") is not True or status.get("authMethod") != "claude.ai":
             raise CliError("cli_subscription_required")
 
     def detect(self, timeout_seconds):
@@ -207,6 +230,8 @@ class CliAdapter(StructuredAdapter):
             EventDraft.validate_payload({"agent_id": agent_id, "payload": payload})
         except ValueError:
             raise CliError("cli_invalid_input") from None
+        if self.on_execute:
+            self.on_execute()
         response = self._execute(end, json.dumps(prompt).encode())
         try:
             body = json.loads(response["result"])
@@ -235,6 +260,7 @@ class CliAdapter(StructuredAdapter):
 
 
 class CodexCliAdapter(CliAdapter):
+    flags = CODEX_FLAGS
     provider = CODEX
     binary = "codex"
     extra_env = {}
@@ -252,7 +278,9 @@ class CodexCliAdapter(CliAdapter):
         raise CliError("cli_status_failed")
 
     def _execute(self, end, data):
-        code, output = self._run(CODEX_FLAGS, end, data)
+        code, output = self._run(self.flags, end, data)
+        if code:
+            check_limit(output)
         session = message = usage = None
         saw_error = False
         try:
@@ -263,6 +291,8 @@ class CodexCliAdapter(CliAdapter):
                 kind = event["type"]
                 if not isinstance(kind, str) or usage is not None:
                     raise ValueError
+                if kind in ("error", "turn.failed"):
+                    check_limit(line.encode())
                 if kind == "turn.failed":
                     raise CliError("cli_turn_failed")
                 if kind == "error":

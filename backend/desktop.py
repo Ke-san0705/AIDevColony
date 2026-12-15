@@ -9,9 +9,11 @@ from pathlib import Path
 import uvicorn
 
 from backend.api import create_app
+from backend.demo import IMPLEMENTER, PROJECT, seed_demo
 from backend.event_store import EventStore
 from backend.file_lock import exclusive
-from backend.tick import reduce_tick
+from backend.policy import load_policy
+from backend.tick import reduce_tick, tick
 
 
 def data_directory() -> Path:
@@ -43,7 +45,12 @@ class DesktopServer(uvicorn.Server):
 
 
 def make_server(database: Path, port: int) -> DesktopServer:
-    EventStore(database, reduce_tick)
+    store = EventStore(database, reduce_tick)
+    with store._atomic_write() as db:
+        if not db.execute("SELECT 1 FROM projects LIMIT 1").fetchone():
+            policy = load_policy()
+            seed_demo(store, policy, "coverage")
+            tick(store, PROJECT, IMPLEMENTER, policy)
 
     def stop() -> None:
         server.should_exit = True
@@ -91,6 +98,9 @@ def run() -> None:
 
 
 if __name__ == "__main__":
+    if len(sys.argv) == 3 and sys.argv[1] == "--check-example" and sys.argv[2] in ("0", "1"):
+        from backend.wizard import check_example
+        sys.exit(not check_example(int(sys.argv[2])))
     try:
         run()
     except Exception:

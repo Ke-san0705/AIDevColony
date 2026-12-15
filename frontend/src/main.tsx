@@ -1,3 +1,4 @@
+import { useDemoPreview, Wizard } from './Wizard';
 import { useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { officeActivities } from './officeActivity';
@@ -29,8 +30,10 @@ function App() {
   const { project, view: liveView, timeline, connection, syncedAt, empty } = useColony();
   const replay = useReplay(project?.project_id, timeline);
   const replaying = !!replay.position;
-  const view = replaying ? replay.view : liveView;
-  const replayIndex = replay.position?.index;
+  const preview = useDemoPreview(!!desktop && !replaying && connection === 'connected' &&
+    project?.project_id === 'local-demo' && !liveView?.organization_state, timeline);
+  const view = replaying ? replay.view : preview.frame ?? liveView;
+  const replayIndex = replay.position?.index ?? preview.frame?.last_sync_cursor;
   const events = useMemo(() => replayIndex === undefined ? timeline : timeline.slice(0, replayIndex),
     [replayIndex, timeline]);
   const repo = githubRepository(project?.repo_ref);
@@ -87,7 +90,10 @@ function App() {
     ? organization : view?.activity_state?.value ?? organization ?? (replaying ? undefined : project?.state);
   const demo = view?.mode?.value === 'demo' ||
     Object.values(agents).some(item => item.room.mode === 'demo' || item.status?.mode === 'demo');
-  const badge = <>{!replaying && view?.mode?.value === 'live' && <span className="badge">LIVE</span>}
+  const reviewing = desktop && !stale && !replaying && Object.values(agents).some(item =>
+    item.status?.mode === 'live' && item.status.value === 'working' && item.role?.value === 'review');
+  const badge = <>{reviewing && <span className="badge">自分のAIが確認中</span>}
+    {!desktop && !replaying && view?.mode?.value === 'live' && <span className="badge">LIVE</span>}
     {(replaying || view?.mode?.value === 'replay') && <span className="badge">REPLAY</span>}
     {demo && <span className="badge demo">DEMO</span>}</>;
   return <>
@@ -98,7 +104,7 @@ function App() {
         {badge}
       </div>
       <dl className="metrics">
-        <div><dt>稼働状態</dt><dd>{stale ? '状態未確認' : statusLabel(status)}</dd></div>
+        <div><dt>稼働状態</dt><dd>{stale ? '状態未確認' : reviewing ? '確認中' : statusLabel(status)}</dd></div>
         <div><dt>予算残量</dt><dd>{view?.budget.remaining ? JSON.stringify(view.budget.remaining.value) : '記録なし'}</dd></div>
         <div><dt>最終同期</dt><dd>{syncedAt ? time(syncedAt) : '未同期'}</dd></div>
       </dl>
@@ -110,22 +116,24 @@ function App() {
       {commandMessage && <p role="status">{commandMessage}</p>}
     </header>
     <main>
-      {goal && <p className="goal"><strong>目標</strong> {goal}</p>}
+      {desktop && !replaying && <Wizard finish={preview.finish}
+        enabled={canControl && (organization ?? project?.state)?.toLowerCase() === 'running'} />}
+      {!desktop && goal && <p className="goal"><strong>目標</strong> {goal}</p>}
       <p className={stale ? 'connection disconnected' : 'connection'} role="status">
-        {replaying ? '履歴の読み取り専用リプレイ' : stale ? '⚠ 接続切断 · 状態未確認 · 最終同期時点の表示' : connection === 'connecting' ? '接続中…' : '● 接続済み'}
+        {replaying ? '履歴の読み取り専用リプレイ' : stale ? '⚠ 接続切断 · 状態未確認 · 最終同期時点の表示' : connection === 'connecting' ? '接続中…' : desktop ? '● 箱庭と同期中' : '● 接続済み'}
       </p>
       {empty && <p>登録済みのプロジェクトがありません。</p>}
       <div className="workspace">
         <section className="panel map-panel" aria-labelledby="map-title">
           <div className="panel-heading">
-            <h2 id="map-title">コロニーマップ</h2>
+            <h2 id="map-title">{preview.frame ? 'デモを再生中' : 'コロニーマップ'}</h2>
             <div className="heading-actions">{badge}</div>
           </div>
           <ColonyMap agents={agents} activities={activities} bridgeStates={bridgeStates} selected={agent ? selected : ''} select={select} stale={stale}
             organization={organization} revision={replay.revision} loading={!view} />
         </section>
         <aside className="sidebar">
-          {project && !replaying && <section className="panel" aria-labelledby="goal-title">
+          {!desktop && project && !replaying && <section className="panel" aria-labelledby="goal-title">
             <div className="panel-heading"><h2 id="goal-title">プロジェクトの目標</h2></div>
             <form className="panel-body goal-form" onSubmit={event => {
               event.preventDefault();
@@ -147,7 +155,7 @@ function App() {
           </section>
         </aside>
       </div>
-      <Timeline events={timeline} replay={replay} view={view} repo={repo} />
+      <Timeline events={preview.frame ? events : timeline} replay={replay} view={view} repo={repo} />
     </main>
   </>;
 }
