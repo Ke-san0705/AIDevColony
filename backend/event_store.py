@@ -10,9 +10,10 @@ from pathlib import Path
 
 from pydantic import JsonValue, TypeAdapter
 
-from backend.events import Event, EventDraft, NonBlank
+from backend.db_version import check_version, initialize, preflight
+from backend.events import Event, EventDraft, EventType, NonBlank
 
-_SCHEMA = Path(__file__).with_name("schema.sql")
+_KNOWN = ", ".join("?" for _ in EventType)
 _PROJECT_ID = TypeAdapter(NonBlank, config={"hide_input_in_errors": True})
 MAX_SEQUENCE = 2**63 - 1
 
@@ -40,12 +41,11 @@ class EventStore:
         self._reducer = reducer
         self._batch: ContextVar[sqlite3.Connection | None] = ContextVar("event_store_batch", default=None)
         self._read_only = read_only
-        if read_only:
-            return
-        with closing(self._connect()) as db:
-            if db.execute("PRAGMA journal_mode = WAL").fetchone()[0] != "wal":
-                raise RuntimeError("the event store requires a file-backed WAL database")
-            db.executescript(_SCHEMA.read_text(encoding="utf-8"))
+        preflight(path)
+        if not read_only:
+            existing = path.is_file() and path.stat().st_size > 0
+            with closing(self._connect()) as db:
+                initialize(db, path, existing)
 
     @property
     def path(self) -> Path:
@@ -59,6 +59,11 @@ class EventStore:
             )
         else:
             db = sqlite3.connect(self._path, timeout=10, isolation_level=None)
+        try:
+            check_version(db)
+        except BaseException:
+            db.close()
+            raise
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA foreign_keys = ON")
         return db
@@ -155,8 +160,8 @@ class EventStore:
     ) -> Iterator[Event]:
         rows = db.execute(
             "SELECT * FROM events WHERE project_id = ? AND sequence > ? AND sequence <= ? "
-            "ORDER BY sequence LIMIT ?",
-            (project_id, after, through, limit),
+            f"AND (schema_version != 1 OR type IN ({_KNOWN})) ORDER BY sequence LIMIT ?",
+            (project_id, after, through, *EventType, limit),
         )
         for row in rows:
             yield EventStore._decode_event(row)

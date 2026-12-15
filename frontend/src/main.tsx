@@ -33,9 +33,13 @@ function App() {
   const preview = useDemoPreview(!!desktop && !replaying && connection === 'connected' &&
     project?.project_id === 'local-demo' && !liveView?.organization_state, timeline);
   const view = replaying ? replay.view : preview.frame ?? liveView;
-  const replayIndex = replay.position?.index ?? preview.frame?.last_sync_cursor;
-  const events = useMemo(() => replayIndex === undefined ? timeline : timeline.slice(0, replayIndex),
-    [replayIndex, timeline]);
+  const replayIndex = replay.position?.index;
+  const previewCursor = preview.frame?.last_sync_cursor;
+  const events = useMemo(() => {
+    if (replayIndex !== undefined) return timeline.slice(0, replayIndex);
+    // Ignored event types leave gaps in the recorded sequence.
+    return previewCursor === undefined ? timeline : timeline.filter(e => e.sequence <= previewCursor);
+  }, [replayIndex, previewCursor, timeline]);
   const repo = githubRepository(project?.repo_ref);
   const [selected, select] = useState('');
   const [goalInput, setGoalInput] = useState('');

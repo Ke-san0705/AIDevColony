@@ -9,6 +9,8 @@ from contextlib import closing, contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from backend.db_version import check_version
+
 STATE_REF = "refs/heads/adc-state"
 STATE_DB = "state.sqlite3"
 
@@ -70,6 +72,7 @@ class _StateSync:
                 closing(sqlite3.connect(f"{seed.resolve().as_uri()}?mode=ro", uri=True)) as source,
                 closing(sqlite3.connect(db)) as target,
             ):
+                check_version(source)
                 source.backup(target)
 
         yield db
@@ -87,6 +90,7 @@ class _StateSync:
         with TemporaryDirectory(dir=self.repository.parent) as directory:
             snapshot = Path(directory) / STATE_DB
             with closing(sqlite3.connect(db)) as source, closing(sqlite3.connect(snapshot)) as target:
+                check_version(source)
                 if source.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]:
                     raise sqlite3.OperationalError("could not checkpoint the state database")
                 source.backup(target)
@@ -141,6 +145,7 @@ def restore_database(remote: str, destination: Path) -> str:
         snapshot = staging / STATE_DB
         sync._restore(tip, snapshot)
         with closing(sqlite3.connect(f"{snapshot.as_uri()}?mode=ro&immutable=1", uri=True)) as db:
+            check_version(db)
             if db.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
                 raise RuntimeError("invalid state snapshot")
             db.execute("SELECT sequence, schema_version FROM events LIMIT 1")

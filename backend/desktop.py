@@ -10,6 +10,7 @@ import uvicorn
 
 from backend.api import create_app
 from backend.demo import IMPLEMENTER, PROJECT, seed_demo
+from backend.db_version import NewerDatabase
 from backend.event_store import EventStore
 from backend.file_lock import exclusive
 from backend.policy import load_policy
@@ -103,6 +104,9 @@ if __name__ == "__main__":
         sys.exit(not check_example(int(sys.argv[2])))
     try:
         run()
+    except NewerDatabase as error:
+        notify(str(error))
+        sys.exit(1)
     except Exception:
         notify("起動できませんでした。ローカルデータの保存先とアクセス権を確認してください。")
         sys.exit(1)

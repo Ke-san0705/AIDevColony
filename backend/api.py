@@ -20,6 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
 from backend.bridge_monitor import Activity, Monitor
 from backend.coordinator import Coordinator, IdempotencyConflict
 from backend.discovery import PROJECT as DISCOVERY_PROJECT
+from backend.db_version import NewerDatabase
 from backend.event_store import MAX_SEQUENCE, EventStore, Snapshot
 from backend.events import Event, EventDraft, NonBlank
 from backend.projection import ProjectView, project_events
@@ -199,6 +200,10 @@ def create_app(db_path: Path, bridge_dir: Path | None = None, *,
             for item in error.errors()
         ]
         return JSONResponse(InvalidRequest(detail=issues).model_dump(), status_code=422)
+
+    @app.exception_handler(NewerDatabase)
+    async def needs_update(request: Request, error: NewerDatabase) -> JSONResponse:
+        return JSONResponse({"detail": str(error)}, status_code=503)
 
     @app.exception_handler(sqlite3.Error)
     async def unavailable(request: Request, error: sqlite3.Error) -> JSONResponse:
