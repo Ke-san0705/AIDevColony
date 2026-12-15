@@ -31,6 +31,9 @@ mode = (root / 'mode').read_text()
 assert not {'ANTHROPIC_API_KEY', 'GEMINI_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN'} & os.environ.keys()
 assert not {'OPENAI_API_KEY', 'CODEX_API_KEY', 'CODEX_HOME'} & os.environ.keys()
 codex = Path(__file__).name == 'codex'
+if sys.argv[1:] == ['--version']:
+    print('codex-cli 0.177.4' if codex else '1.2.3 (Claude Code)')
+    sys.exit()
 if sys.argv[1:] == ['login', 'status']:
     assert codex
     print({'logout':'Not logged in', 'key':'API key configured - masked',
@@ -158,6 +161,7 @@ def test_discovery(adapter, fake, tmp_path, monkeypatch, live_policy):
     assert len(result["completed"]) == 2
     records = [p for _, _, p in events_for(db, "mixed") if p.get("provider") == adapter.provider]
     assert records[0]["status"] == "logged_in"
+    assert records[0]["verified_version"] is (adapter is CodexCliAdapter)
     assert sum(p.get("session_ref") == "review-session" for p in records) >= 2
 
 

@@ -33,6 +33,7 @@ from backend.file_lock import directory_lock_fd, exclusive
 from backend.gemini_adapter import GEMINI_MODELS, GeminiAdapter, GeminiError, GeminiSession, review_input
 from backend.isolation_runner import BLOCKED as ISOLATION_BLOCKED, verify_fixture
 from backend.policy import Operation, PolicyConfig, PolicyDenied
+from backend.provider_registry import REGISTRY, check_state
 from backend.provider import Patch, ProviderTimeout, Review, TestReport
 from backend.roles import record_handoff
 from backend.state_machine import OrganizationState, TaskState
@@ -279,15 +280,27 @@ class DiscoveryAdapters:
     reviewer: BridgeProvider | Literal["gemini", "claude-code-cli", "codex-cli"] = "gemini"
     queue: Path | None = None
 
+    def __post_init__(self):
+        for role, operation in zip(("planner", "implementer", "reviewer"), ("propose", "implement", "review")):
+            provider = getattr(self, role)
+            if provider not in REGISTRY:
+                raise ValueError("invalid provider assignment")
+            descriptor = check_state(provider)
+            if descriptor.kind == "mock" or operation not in descriptor.operations:
+                raise ValueError("invalid provider assignment")
+            if descriptor.kind == "cli" and descriptor.auth != "subscription":
+                raise ValueError("invalid provider assignment")
+
     @classmethod
     def load(cls, path: Path | None, queue: Path | None, **overrides):
         config = tomllib.loads(path.read_text(encoding="utf-8")) if path else {}
+        # An override must not silently mask a retired provider in the file.
+        for provider in config.values():
+            if isinstance(provider, str) and provider in REGISTRY and REGISTRY[provider].state == "removed":
+                check_state(provider)
         config.update({key: value for key, value in overrides.items() if value is not None})
         for role, provider in config.items():
-            if role not in ("planner", "implementer", "reviewer") or (
-                provider not in ("gemini", *BRIDGE_PROVIDERS)
-                and not (role == "reviewer" and provider in CLI_PROVIDERS)
-            ):
+            if role not in ("planner", "implementer", "reviewer") or not isinstance(provider, str):
                 raise ValueError("invalid provider assignment")
         return cls(queue=queue, **config)
 
@@ -630,8 +643,16 @@ def _discover(
                 cli = adapter(allowed_paths=(finding.path,), guard=running)
                 bridges["reviewer"] = cli
                 if base_sha is None:
+                    version, verified = None, False
                     status = "unavailable"
                     try:
+                        try:
+                            version = cli.version(remaining())
+                        except (CliError, ProviderTimeout):
+                            version = None
+                        verified = REGISTRY[cli.provider].verified_version(version)
+                        if not verified:
+                            print(f"{cli.provider}: 未確認バージョン ({version or 'unknown'})", file=sys.stderr)
                         cli.detect(remaining())
                         status = "logged_in"
                     except CliError as error:
@@ -639,13 +660,16 @@ def _discover(
                         if cli.provider == CODEX and status in ("cli_not_logged_in", "cli_api_key"):
                             print("Run codex login on your PC and sign in with ChatGPT. "
                                   "https://developers.openai.com/codex/auth/", file=sys.stderr)
-                        elif status == "cli_not_logged_in":
+                        elif cli.provider == CODEX:
+                            print("Confirm ChatGPT login with codex login.", file=sys.stderr)
+                        elif status in ("cli_not_logged_in", "cli_subscription_required", "cli_status_failed"):
                             print("Run claude auth login on your PC.", file=sys.stderr)
                         raise
                     finally:
                         print(f"{cli.provider}: {status}", file=sys.stderr)
                         emit(EventType.TOOL_COMPLETED, {
                             "operation": "auth_status", "provider": cli.provider, "status": status,
+                            "version": version, "verified_version": verified,
                         }, reviewer)
             recover_candidates(pool, emit, remaining)
             if base_sha is None:

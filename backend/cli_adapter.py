@@ -21,10 +21,8 @@ from backend.demo import ROOT, SOURCE_PATH
 from backend.events import EventDraft
 from backend.owned_process import reclaim_groups, spawn_owned
 from backend.provider import ProviderTimeout
+from backend.provider_registry import CLI, CLI_PROVIDERS, CODEX
 
-CLI = "claude-code-cli"
-CODEX = "codex-cli"
-CLI_PROVIDERS = (CLI, CODEX)
 CODEX_FLAGS = ("exec", "--sandbox", "read-only", "--json", "--ephemeral",
                "--ignore-user-config", "--ignore-rules", "-c", 'approval_policy="never"',
                "-c", 'forced_login_method="chatgpt"', "-c", "project_doc_max_bytes=0", "-")
@@ -176,8 +174,8 @@ class CliAdapter(StructuredAdapter):
             pass
         return child.returncode, output
 
-    def version(self):
-        code, output = self._run(("--version",), monotonic() + 5)
+    def version(self, timeout_seconds=5):
+        code, output = self._run(("--version",), monotonic() + min(5, timeout_seconds))
         match = re.fullmatch(rb"(?:codex-cli )?(\d{1,6}\.\d{1,6}\.\d{1,6})(?: \(Claude Code\))?", output.strip())
         return match[1].decode() if not code and match else None
 
@@ -240,7 +238,7 @@ class CliAdapter(StructuredAdapter):
             }:
                 raise ValueError
             usage = response.get("usage", {})
-            session = response["session_id"]
+            session = response.get("session_id")
             EventDraft.validate_payload({"body": body, "session_ref": session})
             body.update(status="ok", session_ref=session, completed_at=datetime.now(UTC).isoformat(),
                         usage=dict(calls=1, cost="unknown", input_tokens=usage.get("input_tokens"),
@@ -282,7 +280,7 @@ class CodexCliAdapter(CliAdapter):
         if code:
             check_limit(output)
         session = message = usage = None
-        saw_error = False
+        started = saw_error = False
         try:
             for line in output.decode("utf-8").split("\n"):
                 if not line.strip():
@@ -298,19 +296,20 @@ class CodexCliAdapter(CliAdapter):
                 if kind == "error":
                     saw_error = True
                 if kind == "thread.started":
-                    if session is not None:
+                    if started or message is not None:
                         raise ValueError
-                    session = event["thread_id"]
-                    if not isinstance(session, str) or not session.strip():
+                    started = True
+                    session = event.get("thread_id")
+                    if session is not None and (not isinstance(session, str) or not session.strip()):
                         raise ValueError
                 elif kind == "item.completed":
                     item = event["item"]
                     if item["type"] == "agent_message":
                         message = item["text"]
-                        if session is None or not isinstance(message, str):
+                        if not isinstance(message, str):
                             raise ValueError
                 elif kind == "turn.completed":
-                    usage = event["usage"]
+                    usage = event.get("usage", {})
                     if message is None or not isinstance(usage, dict):
                         raise ValueError
             if saw_error:

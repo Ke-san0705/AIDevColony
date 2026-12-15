@@ -168,6 +168,8 @@ tick は、検証・レビューを参照する `integration.completed` と、�
 実行エラー時は SQLite に記録された途中経過を確認できる。判定方法は
 [VALIDATION.md](docs/progress/VALIDATION.md#p2-06-の判定根拠) を参照。
 
+Provider の追加・廃止、CLI の確認済みバージョンと契約テストは [Provider 互換性と追加手順](docs/provider-compatibility.md) を参照。
+
 P11 の隔離 fixture で Codex とマルを使う手順は [ブリッジ監視の運用手順](docs/operations/bridge-monitor.md) を参照。
 
 ## 箱庭 UI

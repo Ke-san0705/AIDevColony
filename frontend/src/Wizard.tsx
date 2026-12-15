@@ -48,8 +48,9 @@ const providers = {
   },
 };
 type Provider = keyof typeof providers;
-type Detection = { provider: Provider; status: string; version: string | null };
+type Detection = { name?: string; login?: string; warning?: string; provider: Provider; status: string; version: string | null };
 const messages: Record<string, string> = {
+  removed: '提供終了のため停止しました。',
   missing: '見つかりません。導入後に戻って再検出してください。',
   logout: 'ログインが必要です。ログイン後に再検出してください。',
   key: 'APIキーによる課金を避けるため停止しました。定額のアカウントでログインしてください。',
@@ -78,7 +79,8 @@ export function Wizard({ enabled, finish }: { enabled: boolean; finish: () => vo
   const [step, setStep] = useState('loading');
   const [message, report] = useState('');
   useEffect(() => {
-    post('settings').then(({ reviewer }) => {
+    post('settings').then(({ reviewer, warning }) => {
+      report(warning ?? '');
       remember(reviewer || undefined);
       select(reviewer || undefined);
     })
@@ -101,8 +103,8 @@ export function Wizard({ enabled, finish }: { enabled: boolean; finish: () => vo
     setStep('running');
     report('');
     try {
-      const { status } = await post('practice', { reviewer: selected });
-      report(messages[status] ?? messages.failed);
+      const { status, warning } = await post('practice', { reviewer: selected });
+      report(warning || messages[status] || messages.failed);
       const settings = await post('settings').catch(() => null);
       if (settings) remember(settings.reviewer || undefined);
     } catch { report('結果を受け取れませんでした。箱庭で状態を確認してください。'); }
@@ -116,11 +118,12 @@ export function Wizard({ enabled, finish }: { enabled: boolean; finish: () => vo
     </>}
     <span role="status">{step === 'checking' ? 'このパソコンを確認中…' :
       step === 'running' && selected ? providers[selected].name + ' で練習課題を処理中…' : message}</span>
-    {results.map(({ provider, version, status }) => {
+    {results.map(({ provider, version, status, name, login, warning }) => {
       const ai = providers[provider];
       return <div className="detection" key={provider}>
-        <strong>{ai.name} {version ?? (status === 'missing' ? '' : '（版は不明）')}</strong>
-        <span>{status === 'ready' ? ai.login + ' でログイン済み' : messages[status]}</span>
+        <strong>{name ?? ai.name} {version ?? (status === 'missing' ? '' : '（版は不明）')}</strong>
+        {warning && <span role="alert">{warning}</span>}
+        <span>{status === 'ready' ? (login ?? ai.login) + ' でログイン済み' : messages[status]}</span>
         {['missing', 'logout', 'key', 'unconfirmed'].includes(status) &&
           <a href={status === 'missing' ? ai.install : ai.guide} target="_blank" rel="noreferrer">
             {status === 'missing' ? '公式の導入手順' : '公式のログイン手順'} ↗</a>}
@@ -129,7 +132,7 @@ export function Wizard({ enabled, finish }: { enabled: boolean; finish: () => vo
     {step === 'choose' && ready.length > 0 && <>
       <label>確認担当 <select value={selected ?? ''} onChange={e => select(e.target.value as Provider)}>
         {!ready.some(item => item.provider === selected) && <option value="">選んでください</option>}
-        {ready.map(({ provider }) => <option key={provider} value={provider}>{providers[provider].name}</option>)}
+        {ready.map(({ provider, name }) => <option key={provider} value={provider}>{name ?? providers[provider].name}</option>)}
       </select></label>
       <span>18歳を成人とする修正を確認します。提案・作業はデモです。練習用のコピーだけを使い、rootless Dockerが利用できればL2 隔離検証、利用できなければL1 簡易検証（隔離なし）を行います。</span>
       <button className="primary" disabled={!enabled || !ready.some(item => item.provider === selected)}

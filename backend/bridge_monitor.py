@@ -271,7 +271,7 @@ class Monitor:
             if live_evidence(self.repository).get(request.agent_id) != event:
                 raise BridgeError("request is no longer live")
             marker.unlink(missing_ok=True)
-            atomic_write(self.queue / "results" / path.name, raw)
+            atomic_write(self.queue / "results" / path.name, result.transport_bytes())
         return {}
 
 

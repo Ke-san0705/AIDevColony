@@ -63,7 +63,9 @@ class ProviderResult[T]:
 
 
 class ProviderAdapter(Protocol):
-    """Operations accept a finite positive timeout in seconds.
+    """Adapter contract v1. Add optional capabilities via separate Protocols.
+
+    Operations accept a finite positive timeout in seconds.
 
     Adapters must bound execution by that timeout and raise ProviderTimeout
     on expiration. Each request identifies the logical agent independently

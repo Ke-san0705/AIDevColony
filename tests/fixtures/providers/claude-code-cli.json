@@ -1,0 +1,10 @@
+{
+  "is_error": false,
+  "subtype": "success",
+  "session_id": "synthetic",
+  "result": "{\"provider\": \"claude-code-cli\", \"request_id\": \"00000000-0000-4000-8000-000000000001\", \"idempotency_key\": \"e61c3f0bcd462c30caf65c3d6d1e8d99cf74a6d3628fee98da45fa1ac642c032\", \"value\": {\"verdict\": \"approved\", \"summary\": \"ok\"}}",
+  "usage": {
+    "input_tokens": 7,
+    "output_tokens": 2
+  }
+}
