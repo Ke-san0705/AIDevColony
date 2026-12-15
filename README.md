@@ -198,3 +198,8 @@ npm --prefix frontend test
 
 既存の Chromium を使う場合は `ADC_CHROMIUM` に実行ファイルのパスを指定する。
 別の Python を使う場合は `ADC_PYTHON` に実行ファイルのパスを指定する。
+
+## 関連
+
+このリポジトリの開発過程の記録と、実際に使っているIssue・設計書のテンプレートをnoteにまとめています（有料・無料部分あり）。興味があればどうぞ。
+https://note.com/gakushiru_2026/n/n288d55048378
