@@ -21,3 +21,36 @@ jobs:
         run: python -m pip install -r tests/requirements.txt
       - name: Run pytest
         run: python -m pytest
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install test dependencies
+        run: python -m pip install -r tests/requirements.txt
+      - name: Check Windows compatibility and demo
+        run: >-
+          python -m pytest -q
+          tests/test_windows_compat.py tests/test_mock_demo.py
+          tests/test_events.py tests/test_projection.py
+          tests/test_read_api.py::test_read_endpoints
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Test desktop lifecycle
+        run: python -m pytest -q tests/test_desktop.py
+      - name: Build desktop and installer
+        shell: pwsh
+        run: |
+          python -m pip install -r installer/requirements-build.txt
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python scripts/build_desktop.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" installer\windows.iss
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Get-FileHash dist\AIDevColony-Setup.exe

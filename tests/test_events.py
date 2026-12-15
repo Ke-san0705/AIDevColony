@@ -110,8 +110,8 @@ def test_payload_size_is_counted_in_utf8_bytes(event_data):
 
 
 def test_event_types_match_design_and_schema_doc():
-    design = (DOCS / "DESIGN.md").read_text()
-    schema = (DOCS / "EVENT_SCHEMA.md").read_text()
+    design = (DOCS / "DESIGN.md").read_text(encoding="utf-8")
+    schema = (DOCS / "EVENT_SCHEMA.md").read_text(encoding="utf-8")
     design_types = re.search(r"^最低限のイベント種別：(.*)$", design, re.MULTILINE)
     assert design_types is not None
     documented_types = re.findall(r"^- `([a-z.]+)`$", schema, re.MULTILINE)
