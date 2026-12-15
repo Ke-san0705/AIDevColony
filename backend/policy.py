@@ -111,7 +111,7 @@ class PolicyConfig(BaseModel):
             target = checkout
             for part in parts:
                 target /= part
-                if target.is_symlink():
+                if target.is_symlink() or (hasattr(target, "is_junction") and target.is_junction()):
                     raise PolicyDenied("symbolic links are not allowed")
             if target.is_file() and target.stat().st_nlink != 1:
                 raise PolicyDenied("hard-linked files are not allowed")

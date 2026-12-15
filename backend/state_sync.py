@@ -180,6 +180,8 @@ class WorkerStateSync:
                 stream.flush()
                 os.fsync(stream.fileno())
             pending.replace(self.tip_path)
+            if os.name == "nt":  # The CRT cannot open directories for fsync.
+                return
             directory_fd = os.open(self.tip_path.parent, os.O_RDONLY | os.O_DIRECTORY)
             try:
                 os.fsync(directory_fd)

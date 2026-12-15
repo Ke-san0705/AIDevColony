@@ -1,7 +1,6 @@
 """Operator-side job for the isolated P11 discovery queue."""
 
 import argparse
-import fcntl
 import json
 import re
 import sqlite3
@@ -14,6 +13,7 @@ from uuid import UUID
 
 from pydantic import AwareDatetime, Field
 
+from backend.file_lock import exclusive
 from backend.bridge_adapter import (
     BridgeError,
     BridgeProvider,
@@ -145,7 +145,7 @@ class Monitor:
         # All monitor mutations use this lock. The adapter still owns its own
         # identity/acceptance records and never takes the monitor lock.
         with (self.queue / "done" / ".monitor.lock").open("ab") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
+            exclusive(lock, blocking=True)
             yield
 
     def activity(self) -> dict[str, Activity]:

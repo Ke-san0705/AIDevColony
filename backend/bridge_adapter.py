@@ -1,6 +1,5 @@
 """File-backed provider for the isolated discovery fixture."""
 
-import fcntl
 import json
 import math
 import os
@@ -17,6 +16,7 @@ from uuid import UUID, uuid4
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, ValidationError
 
+from backend.file_lock import exclusive, open_regular
 from backend.provider import (
     Patch,
     Proposal,
@@ -81,20 +81,21 @@ class BridgeResult(StrictModel):
 
 
 def atomic_write(path: Path, data: bytes) -> None:
-    with NamedTemporaryFile(dir=path.parent, prefix=".bridge-", delete=False) as temporary:
-        staged = Path(temporary.name)
-        try:
+    temporary = NamedTemporaryFile(dir=path.parent, prefix=".bridge-", delete=False)
+    staged = Path(temporary.name)
+    try:
+        with temporary:
             temporary.write(data)
             temporary.flush()
             os.fsync(temporary.fileno())
-            os.replace(staged, path)
-        finally:
-            staged.unlink(missing_ok=True)
+        os.replace(staged, path)
+    finally:
+        staged.unlink(missing_ok=True)
 
 
 def read_result(path: Path) -> tuple[bytes, float]:
     # Opening nonblocking also prevents a FIFO or symlink from stalling a poll.
-    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
+    with os.fdopen(open_regular(path), "rb") as stream:
         info = os.fstat(stream.fileno())
         if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_RESULT_BYTES:
             raise BridgeError("invalid bridge result file")
@@ -109,7 +110,7 @@ def validate_patch(value: PatchValue, allowed_paths: tuple[str, ...]) -> None:
     # file markers embedded in source text are interpreted as hunk contents.
     if len(value.diff.encode()) > MAX_DIFF_BYTES:
         raise BridgeError("bridge diff exceeds size limit")
-    lines = value.diff.rstrip("\n").split("\n")
+    lines = value.diff.replace("\r\n", "\n").rstrip("\n").split("\n")
     index = 0
     paths = []
     while index < len(lines):
@@ -243,7 +244,7 @@ class BridgeAdapter(StructuredAdapter):
                 if monotonic() >= end:
                     raise ProviderTimeout("bridge call deadline reached")
                 try:
-                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    exclusive(lock)
                     break
                 except BlockingIOError:
                     sleep(min(self.poll_seconds, max(0, end - monotonic())))

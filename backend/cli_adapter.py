@@ -3,12 +3,13 @@
 import json
 import math
 import os
-import selectors
 import shutil
 import subprocess
+import sys
 from contextlib import nullcontext
 from datetime import UTC, datetime
 from pathlib import Path
+from threading import Event, Thread
 from time import monotonic
 from uuid import uuid4
 
@@ -17,7 +18,7 @@ from backend.bridge_adapter import (
 )
 from backend.demo import ROOT, SOURCE_PATH
 from backend.events import EventDraft
-from backend.owned_process import OwnedProcess, enable_child_subreaper, reclaim_groups
+from backend.owned_process import reclaim_groups, spawn_owned
 from backend.provider import ProviderTimeout
 
 CLI = "claude-code-cli"
@@ -36,6 +37,30 @@ class CliError(RuntimeError):
     """Only fixed, public reason codes may cross the discovery boundary."""
 
 
+def _find_binary(name, paths):
+    if not paths:
+        return None
+    if sys.platform != "win32":
+        return shutil.which(name, path=paths)
+    extensions = os.environ.get("PATHEXT", ".EXE;.CMD").lower().split(";")
+    for directory in paths.split(os.pathsep):
+        for ext in extensions:
+            if ext in (".exe", ".cmd"):
+                candidate = Path(directory) / (name + ext)
+                if candidate.is_file():
+                    return str(candidate)
+    return None
+
+
+def _cli_env(paths):
+    env = {"PATH": paths, "HOME": str(Path.home())}
+    if sys.platform == "win32":
+        for key in ("SYSTEMROOT", "USERPROFILE", "LOCALAPPDATA", "APPDATA", "TEMP", "TMP"):
+            if key in os.environ:
+                env[key] = os.environ[key]
+    return env
+
+
 class CliAdapter(StructuredAdapter):
     provider = CLI
     binary = "claude"
@@ -45,67 +70,94 @@ class CliAdapter(StructuredAdapter):
         self.allowed_paths = allowed_paths
         self.guard = guard
 
-    def _exchange(self, child, data, end):
-        # Bound memory while draining stdout, even if the CLI never exits.
+    def _exchange(self, owned, data, end):
+        child = owned.process
         output = bytearray()
-        with selectors.DefaultSelector() as pipes:
-            pipes.register(child.stdout, selectors.EVENT_READ)
-            if data:
-                pipes.register(child.stdin, selectors.EVENT_WRITE)
-            else:
-                child.stdin.close()
-            next_check = monotonic() + 0.1
-            while pipes.get_map() or child.poll() is None:
-                now = monotonic()
-                if now >= end:
+        done = Event()
+        errors = []
+
+        def read():
+            try:
+                while chunk := os.read(child.stdout.fileno(), 8192):
+                    if len(output) + len(chunk) > MAX_RESULT_BYTES:
+                        errors.append("cli_invalid_output")
+                        return
+                    output.extend(chunk)
+            except OSError:
+                errors.append("cli_invalid_output")
+            finally:
+                done.set()
+
+        def write():
+            try:
+                with child.stdin:
+                    child.stdin.write(data)
+            except BrokenPipeError:
+                pass
+            except OSError:
+                errors.append("cli_launch_failed")
+                done.set()
+
+        threads = []
+        try:
+            for target in (read, write):
+                thread = Thread(target=target)
+                thread.start()
+                threads.append(thread)
+            while True:
+                if errors:
+                    raise CliError(errors[0])
+                remaining = end - monotonic()
+                if remaining <= 0:
                     raise ProviderTimeout("CLI deadline reached")
-                if now >= next_check:
-                    with self.guard():
-                        next_check = monotonic() + 0.1
-                for key, _ in pipes.select(min(0.05, end - now)):
-                    if key.fileobj is child.stdin:
-                        try:
-                            data = data[os.write(key.fd, data[:512]):]
-                        except BrokenPipeError:
-                            data = b""
-                        if not data:
-                            pipes.unregister(key.fd)
-                            child.stdin.close()
-                    else:
-                        chunk = os.read(key.fd, 8192)
-                        if not chunk:
-                            pipes.unregister(key.fd)
-                        output.extend(chunk)
-                        if len(output) > MAX_RESULT_BYTES:
-                            raise CliError("cli_invalid_output")
+                if not done.is_set():
+                    done.wait(min(0.1, remaining))
+                elif child.poll() is not None:
+                    break
+                else:
+                    try:
+                        child.wait(timeout=min(0.1, remaining))
+                    except subprocess.TimeoutExpired:
+                        pass
+                with self.guard():
+                    pass
+        finally:
+            reclaim_groups((owned,), term_grace=0.25)
+            for thread in threads:
+                thread.join()
+        if errors:
+            raise CliError(errors[0])
         return output
 
     def _run(self, args, end, data=b"", *, status=False):
         # Never resolve executables relative to an untrusted checkout.
-        paths = os.pathsep.join(p for p in os.get_exec_path() if os.path.isabs(p))
-        binary = shutil.which(self.binary, path=paths)
+        paths = os.pathsep.join(p for p in os.get_exec_path() if Path(p).is_absolute())
+        binary = _find_binary(self.binary, paths)
         if not binary:
             raise CliError("cli_missing")
-        env = {"PATH": paths, "HOME": str(Path.home()), **self.extra_env}
+        # Windows may implicitly invoke cmd.exe for batch shims. Only fixed
+        # arguments are permitted and the executable must not expand in cmd.
+        if binary.lower().endswith(".cmd") and (
+            any(ch in binary for ch in '%!^&|<>()"\r\n')
+            or args not in (FLAGS, CODEX_FLAGS, ("auth", "status", "--json"), ("login", "status"))
+        ):
+            raise CliError("cli_launch_failed")
+        env = {**_cli_env(paths), **self.extra_env}
         if FIXTURE.resolve() != FIXTURE:
             raise CliError("cli_invalid_fixture")
         with self.guard():
             if monotonic() >= end:
                 raise ProviderTimeout("CLI deadline reached")
             try:
-                enable_child_subreaper()
-                child = subprocess.Popen(
-                    [binary, *args], cwd=FIXTURE, env=env, start_new_session=True,
+                owned = spawn_owned(
+                    [binary, *args], cwd=FIXTURE, env=env,
                     stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                     stderr=subprocess.STDOUT if status else subprocess.DEVNULL,
                 )
             except OSError:
                 raise CliError("cli_launch_failed") from None
-        with child:
-            try:
-                output = self._exchange(child, data, end)
-            finally:
-                reclaim_groups((OwnedProcess(child, child.pid),), term_grace=0.25)
+        with owned.process as child:
+            output = self._exchange(owned, data, end)
         with self.guard():
             pass
         return child.returncode, output
@@ -133,6 +185,8 @@ class CliAdapter(StructuredAdapter):
             raise CliError("cli_subscription_required")
 
     def detect(self, timeout_seconds):
+        if not math.isfinite(timeout_seconds):
+            raise ValueError("CLI timeout must be finite")
         self._detect(monotonic() + min(10, timeout_seconds))
 
     def _call(self, operation, agent_id, task_id, attempt, payload, expected, timeout_seconds):

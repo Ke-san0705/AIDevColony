@@ -1,10 +1,10 @@
 """Goal-driven discovery and bounded repair of the local eligibility fixture."""
 
 import ast
-import fcntl
 import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import tomllib
@@ -28,6 +28,7 @@ from backend.demo import BRANCH, REPOSITORY, ROOT, SOURCE_PATH, usage_payload
 from backend.event_store import EventStore
 from backend.events import Event, EventDraft, EventType, JsonValue
 from backend.execution_control import BudgetExceeded, ExecutionControl, ExecutionStopped
+from backend.file_lock import directory_lock_fd, exclusive
 from backend.gemini_adapter import GEMINI_MODELS, GeminiAdapter, GeminiError, GeminiSession, review_input
 from backend.isolation_runner import BLOCKED as ISOLATION_BLOCKED, verify_fixture
 from backend.policy import Operation, PolicyConfig, PolicyDenied
@@ -87,8 +88,8 @@ COVERAGE = Finding("double-coverage", CASES_PATH, "double has no fixture test ca
 
 
 def read_candidate(root: Path) -> tuple[str, list[tuple[str, int, int | bool]]]:
-    source = SOURCE_BY_AST[ast.dump(ast.parse((root / SOURCE_PATH).read_text()))]
-    cases = json.loads((root / CASES_PATH).read_text())
+    source = SOURCE_BY_AST[ast.dump(ast.parse((root / SOURCE_PATH).read_text(encoding="utf-8")))]
+    cases = json.loads((root / CASES_PATH).read_text(encoding="utf-8"))
     if not isinstance(cases, list) or len(cases) > 32:
         raise ValueError("invalid fixture cases")
     parsed = []
@@ -139,38 +140,50 @@ def integration_allowed(
 
 
 def git(root: Path, *args: str, input_text: str | None = None) -> str:
+    env = {
+        "PATH": os.defpath, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null",
+        "GIT_CEILING_DIRECTORIES": str(root.parent), "GIT_TERMINAL_PROMPT": "0",
+        "GIT_AUTHOR_NAME": "ADC fixture runner", "GIT_AUTHOR_EMAIL": "fixture@example.invalid",
+        "GIT_COMMITTER_NAME": "ADC fixture runner", "GIT_COMMITTER_EMAIL": "fixture@example.invalid",
+    }
+    executable = "git"
+    if sys.platform == "win32":
+        # Windows executable search can consult the current directory first.
+        binary = next((Path(d) / "git.exe" for d in os.get_exec_path()
+                       if Path(d).is_absolute() and (Path(d) / "git.exe").is_file()), None)
+        if binary is None:
+            raise FileNotFoundError("Git for Windows unavailable")
+        executable = str(binary)
+        env.update(SYSTEMROOT=os.environ["SYSTEMROOT"], PATH=str(binary.parent))
+    # Binary stdin prevents Python from translating a validated LF patch back to CRLF.
     result = subprocess.run(
-        ["git", "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgSign=false", *args],
-        cwd=root, input=input_text, text=True, capture_output=True, timeout=10,
-        env={
-            "PATH": os.defpath, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null",
-            "GIT_CEILING_DIRECTORIES": str(root.parent), "GIT_TERMINAL_PROMPT": "0",
-            "GIT_AUTHOR_NAME": "ADC fixture runner", "GIT_AUTHOR_EMAIL": "fixture@example.invalid",
-            "GIT_COMMITTER_NAME": "ADC fixture runner", "GIT_COMMITTER_EMAIL": "fixture@example.invalid",
-        },
+        [executable, "-c", "core.hooksPath=/dev/null", "-c", "core.autocrlf=false",
+         "-c", "commit.gpgSign=false", *args],
+        cwd=root, input=input_text.encode() if input_text is not None else None,
+        capture_output=True, timeout=10, env=env,
     )
     if result.returncode:
         raise ValueError("fixture Git operation failed")
-    return result.stdout.strip()
+    return result.stdout.decode().strip()
 
 
 def write_fixture(root: Path, source: str, cases: list[tuple[str, int, int | bool]]) -> None:
     (root / SOURCE_PATH).parent.mkdir(parents=True, exist_ok=True)
-    (root / SOURCE_PATH).write_text(source)
+    (root / SOURCE_PATH).write_text(source, encoding="utf-8", newline="\n")
     lines = ",\n".join(f"  {json.dumps(case)}" for case in cases)
-    (root / CASES_PATH).write_text(f"[\n{lines}\n]\n")
+    (root / CASES_PATH).write_text(f"[\n{lines}\n]\n", encoding="utf-8", newline="\n")
 
 
 @contextmanager
 def candidate_directory(pool: Path, remaining: Callable[[], float]):
     # Reconciliation and active checkouts share this lock across processes.
     pool.mkdir(mode=0o700, exist_ok=True)
-    fd = os.open(pool, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    fd = directory_lock_fd(pool)
     try:
         while True:
             remaining()
             try:
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                exclusive(fd)
                 break
             except BlockingIOError:
                 sleep(min(0.05, remaining()))
@@ -182,7 +195,18 @@ def candidate_directory(pool: Path, remaining: Callable[[], float]):
 
 def remove_candidate(root: Path, emit, *, recovery: bool) -> None:
     try:
-        shutil.rmtree(root)
+        if sys.platform == "win32":
+            # Git stores read-only objects. Retry only file deletion, never
+            # chmod through a link or junction outside the candidate.
+            def retry_delete(function, path, exc_info):
+                if function not in (os.unlink, os.remove) or not stat.S_ISREG(os.lstat(path).st_mode):
+                    raise exc_info[1]
+                os.chmod(path, stat.S_IWRITE)
+                function(path)
+
+            shutil.rmtree(root, onerror=retry_delete)
+        else:
+            shutil.rmtree(root)
     except OSError:
         emit(EventType.TOOL_COMPLETED, {
             "operation": "worktree_cleanup", "status": "failed",
@@ -210,7 +234,7 @@ def isolated_checkout(pool: Path, evidence: Path, base_sha: str, emit):
     try:
         # evidence is the Git repository initialized by run_discovery with
         # only canonical fixture data. Copy Git objects without hard links.
-        git(root, "clone", "--local", "--no-hardlinks", "--no-checkout", "--", str(evidence), ".")
+        git(root, "clone", "--local", "--no-hardlinks", "--no-checkout", "--", evidence.as_posix(), ".")
         git(root, "switch", "--detach", base_sha)
         yield root
     finally:
@@ -220,7 +244,8 @@ def isolated_checkout(pool: Path, evidence: Path, base_sha: str, emit):
 def apply_candidate(root: Path, patch: Patch, finding: Finding, policy: PolicyConfig) -> tuple[str, list]:
     if finding.path not in PATHS or patch.changed_files != (finding.path,) or len(patch.diff) > 16_384:
         raise ValueError("patch must change only the finding's authorized file")
-    stats = git(root, "apply", "--numstat", "-z", input_text=patch.diff)
+    diff = patch.diff.replace("\r\n", "\n")
+    stats = git(root, "apply", "--numstat", "-z", input_text=diff)
     paths = tuple(record.split("\t", 2)[-1] for record in stats.split("\0") if record)
     operation = Operation(REPOSITORY, BRANCH, "write_file", paths)
     policy.authorize(PROJECT, operation, root=root)
@@ -228,9 +253,9 @@ def apply_candidate(root: Path, patch: Patch, finding: Finding, policy: PolicyCo
         raise ValueError("unexpected patch paths")
     # The demo updates regular files in place. Reject structural changes even
     # when the path reported by numstat would otherwise be allowed.
-    if git(root, "apply", "--summary", input_text=patch.diff):
+    if git(root, "apply", "--summary", input_text=diff):
         raise ValueError("patch must preserve a regular fixture file")
-    git(root, "apply", "--index", input_text=patch.diff)
+    git(root, "apply", "--index", input_text=diff)
     policy.authorize(PROJECT, operation, root=root)
     if not (root / finding.path).is_file():
         raise ValueError("patch must preserve a regular fixture file")
@@ -654,7 +679,7 @@ def _discover(
                 git(root, "add", "--", *PATHS)
                 git(root, "commit", "--allow-empty", "-m", f"{finding.key} attempt {attempt}")
                 head_sha = git(root, "rev-parse", "HEAD")
-                git(evidence, "fetch", "--no-tags", "--no-write-fetch-head", "--", str(root),
+                git(evidence, "fetch", "--no-tags", "--no-write-fetch-head", "--", root.as_posix(),
                     f"{head_sha}:refs/heads/{ref}")
                 test_started = monotonic()
                 verification, report = verify(root, attempt)
@@ -703,7 +728,7 @@ def _discover(
                           "trusted_tests_failed" if report.exit_code else "independent_review_gate_failed")
                 return Trial(attempt, ref, verification, review_event, review, metrics, reason)
 
-            base_file = (evidence / finding.path).read_text()
+            base_file = (evidence / finding.path).read_text(encoding="utf-8")
 
             def compare_candidate(root, index, hypothesis, instruction, session):
                 ref = f"experiment/{group_id}/{hypothesis}"

@@ -1,5 +1,4 @@
 import difflib
-import fcntl
 import json
 import os
 import sqlite3
@@ -604,9 +603,11 @@ def test_live_tick_stops_while_waiting_for_worktree_lock(tmp_path):
     policy = write_live_policy(tmp_path, max_tick_seconds=1)
     pool = tmp_path / ".run.db.discovery-worktrees"
     pool.mkdir()
-    fd = os.open(pool, os.O_RDONLY | os.O_DIRECTORY)
+    from backend.file_lock import directory_lock_fd, exclusive
+
+    fd = directory_lock_fd(pool)
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
+        exclusive(fd, blocking=True)
         result = run_delivery(db, evidence, policy, "lock-timeout")
     finally:
         os.close(fd)
@@ -1149,3 +1150,15 @@ def test_bridge_discovery_keeps_trusted_verification_and_session_gate(
     assert any(kind == "integration.completed" and payload["decision"] == (
         "approved" if independent else "rejected"
     ) for kind, _, payload in events)
+
+
+def test_crlf_patch_applied_as_validated_in_unicode_path(tmp_path, live_policy):
+    root = tmp_path / "検証 repo"
+    base, fixed = discovery.SOURCES
+    discovery._initialize_evidence(root, (base, discovery.BASELINE_CASES))
+    path = discovery.SOURCE_PATH
+    patch = patch_for(path, base, fixed)
+    crlf = Patch(patch.diff.replace("\n", "\r\n"), (path,))
+    source, cases = discovery.apply_candidate(root, crlf, discovery.BOUNDARY, live_policy)
+    assert source == fixed and cases == discovery.BASELINE_CASES
+    assert (root / path).read_bytes() == fixed.encode()
