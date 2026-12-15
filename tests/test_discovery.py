@@ -458,6 +458,11 @@ def test_changed_sha_invalidates_each_gate_independently(tmp_path, live_policy, 
     assert not discovery.integration_allowed(stale_test, new_review, **gate)
     assert not discovery.integration_allowed(new_test, stale_review, **gate)
     assert discovery.integration_allowed(new_test, new_review, **gate)
+    assert new_test.payload["level"] == "L2"
+    for level in ("L0", "L1", None):
+        weak = new_test.model_copy(update={"payload": {**new_test.payload, "level": level}})
+        assert not discovery.integration_allowed(weak, new_review, **gate)
+        assert not discovery.integration_allowed(weak, new_review, bundled_practice=True, **gate)
     gate["implementer_session"] = gate["reviewer_session"]
     assert not discovery.integration_allowed(new_test, new_review, **gate)
 

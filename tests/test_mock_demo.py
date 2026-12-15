@@ -99,6 +99,7 @@ def test_seeded_tick_lifecycle(tmp_path, scenario, rework_limit, verdicts, termi
     implementation = [event for event in events if event.type == EventType.TOOL_COMPLETED
                       and event.payload["operation"] == "implement"]
     assert [event.payload["verdict"] for event in reviews] == verdicts
+    assert checks and all(check.payload["level"] == "L0" for check in checks)
     assert len(implementation) == len(checks) == len(reviews)
     assert len({event.payload["head_digest"] for event in reviews}) == len(verdicts)
     for index, (change, check, review) in enumerate(zip(implementation, checks, reviews, strict=True)):

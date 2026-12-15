@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { officeActivities } from './officeActivity';
 import { ColonyMap } from './ColonyMap';
 import { statusLabel, time, useBridgeStates, useColony } from './colony';
-import { AgentDetails, Discussions, githubRepository } from './Details';
+import { AgentDetails, Discussions, assurance, githubRepository } from './Details';
 import { Timeline, useReplay } from './Timeline';
 import './style.css';
 
@@ -92,6 +92,8 @@ function App() {
     Object.values(agents).some(item => item.room.mode === 'demo' || item.status?.mode === 'demo');
   const reviewing = desktop && !stale && !replaying && Object.values(agents).some(item =>
     item.status?.mode === 'live' && item.status.value === 'working' && item.role?.value === 'review');
+  const latestCheck = useMemo(() => events.slice().reverse().find(
+    event => event.type === 'verification.completed'), [events]);
   const badge = <>{reviewing && <span className="badge">自分のAIが確認中</span>}
     {!desktop && !replaying && view?.mode?.value === 'live' && <span className="badge">LIVE</span>}
     {(replaying || view?.mode?.value === 'replay') && <span className="badge">REPLAY</span>}
@@ -122,6 +124,9 @@ function App() {
       <p className={stale ? 'connection disconnected' : 'connection'} role="status">
         {replaying ? '履歴の読み取り専用リプレイ' : stale ? '⚠ 接続切断 · 状態未確認 · 最終同期時点の表示' : connection === 'connecting' ? '接続中…' : desktop ? '● 箱庭と同期中' : '● 接続済み'}
       </p>
+      {latestCheck && <p aria-label="検証の保証レベル">
+        直近の検証 · {assurance(latestCheck.payload)}
+      </p>}
       {empty && <p>登録済みのプロジェクトがありません。</p>}
       <div className="workspace">
         <section className="panel map-panel" aria-labelledby="map-title">

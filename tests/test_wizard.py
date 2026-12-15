@@ -18,6 +18,7 @@ def wizard(tmp_path, monkeypatch):
         pytest.fail("unexpected CLI launch")
 
     monkeypatch.setattr("backend.cli_adapter.spawn_owned", forbid)
+    monkeypatch.setattr("backend.isolation_runner._docker", Mock(side_effect=FileNotFoundError))
     service = Wizard(tmp_path / "db")
     policy = load_policy()
     seed_demo(service.store, policy, "coverage")
@@ -44,9 +45,15 @@ def test_blocked(wizard, monkeypatch, provider, output, status):
     assert run.call_count == 3
 
 
+@pytest.mark.parametrize("level", ["L1", "L2"])
 @pytest.mark.parametrize("provider", [CLI, CODEX])
 @pytest.mark.parametrize("outcome", ["approved", "changes_requested", "limit", "key"])
-def test_practice(wizard, monkeypatch, provider, outcome):
+def test_practice(wizard, monkeypatch, provider, outcome, level):
+    if level == "L2":
+        monkeypatch.setattr("backend.isolation_runner._docker", Mock(side_effect=[
+            Mock(returncode=0, stdout='["name=rootless"]'), Mock(returncode=0, stdout="[]"),
+        ]))
+        monkeypatch.setattr("backend.wizard.verify_example", Mock(side_effect=AssertionError))
     calls = []
 
     def fake(self, args, end, data=b"", **kwargs):
@@ -81,6 +88,10 @@ def test_practice(wizard, monkeypatch, provider, outcome):
     assert inspect(provider) == dict(provider=provider, version="1.2.3", status="ready")
     result = wizard.run(Assignment(reviewer=provider))
     assert result["status"] == ("rejected" if outcome == "changes_requested" else outcome)
+    check = next(e for e in wizard.store.read(PROJECT)
+                 if e.type == EventType.VERIFICATION_COMPLETED and e.task_id.startswith("practice-"))
+    assert check.payload["level"] == level
+    assert check.payload["reason"] == ("docker_cli_missing" if level == "L1" else "rootless_docker_confirmed")
     assert len(calls) == (4 if outcome == "key" else 5)
     assert Wizard(wizard.store.path).saved() == provider
     assert json.loads(wizard.path.read_text()) == {"reviewer": provider}
@@ -115,4 +126,20 @@ def test_failed_verification_prevents_review(wizard, monkeypatch):
     assert wizard.run(Assignment(reviewer=CLI)) == {"status": "failed"}
     verification = list(wizard.store.read(PROJECT))[-1]
     assert verification.type == EventType.VERIFICATION_COMPLETED
+    assert verification.payload["passed"] is False
+
+
+@pytest.mark.parametrize("code,output,level", [(1, '["is_adult"]', "L2"), (0, "invalid", None)])
+def test_practice_never_retries_failed_or_invalid_checks(wizard, monkeypatch, code, output, level):
+    monkeypatch.setattr(CliAdapter, "detect", lambda self, timeout: None)
+    monkeypatch.setattr("backend.isolation_runner._docker", Mock(side_effect=[
+        Mock(returncode=0, stdout='["name=rootless"]'), Mock(returncode=code, stdout=output),
+    ]))
+    local = Mock()
+    monkeypatch.setattr("backend.wizard.verify_example", local)
+    assert wizard.run(Assignment(reviewer=CLI)) == {"status": "failed"}
+    local.assert_not_called()
+    verification = list(wizard.store.read(PROJECT))[-1]
+    assert verification.type == EventType.VERIFICATION_COMPLETED
+    assert verification.payload["level"] == level
     assert verification.payload["passed"] is False
