@@ -2,7 +2,7 @@
 
 import asyncio
 import sqlite3
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from datetime import UTC, date, datetime
 from ipaddress import ip_address
 from pathlib import Path
@@ -13,7 +13,7 @@ from urllib.parse import urlsplit
 from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
 
@@ -175,7 +175,8 @@ class EventStream(StreamingResponse):
     media_type = "text/event-stream"
 
 
-def create_app(db_path: Path, bridge_dir: Path | None = None) -> FastAPI:
+def create_app(db_path: Path, bridge_dir: Path | None = None, *,
+               on_exit: Callable[[], None] | None = None) -> FastAPI:
     repository = ReadRepository(db_path)
     store = repository.store
     bridge = Monitor(db_path, bridge_dir)
@@ -325,11 +326,26 @@ def create_app(db_path: Path, bridge_dir: Path | None = None) -> FastAPI:
         return repository.budget(id, datetime.now(UTC).date().isoformat())
 
     app.include_router(router)
+    # PyInstaller sets __file__ under the extraction root; mirror the source layout.
     dist = Path(__file__).resolve().parents[1] / "frontend" / "dist"
-    if (dist / "index.html").is_file():
+    if on_exit is not None:
+        page = (dist / "index.html").read_text(encoding="utf-8")
+
+        @app.get("/", include_in_schema=False)
+        def desktop_page() -> HTMLResponse:
+            return HTMLResponse(page.replace("<head>", '<head><meta name="adc-desktop" content="1">'),
+                                headers={"Cache-Control": "no-store"})
+
+        @app.post("/api/desktop/exit", dependencies=[Depends(require_local_command)])
+        async def exit_app():
+            on_exit()
+            return {"stopping": True}
+
+    elif (dist / "index.html").is_file():
         @app.get("/", include_in_schema=False)
         def frontend() -> FileResponse:
             return FileResponse(dist / "index.html")
 
+    if (dist / "index.html").is_file():
         app.mount("/assets", StaticFiles(directory=dist / "assets"), name="frontend-assets")
     return app

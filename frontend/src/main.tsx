@@ -13,6 +13,19 @@ const controls = [
 ] as const;
 
 function App() {
+  const desktop = document.querySelector('meta[name="adc-desktop"]');
+  async function exitApp() {
+    try {
+      const response = await fetch('/api/desktop/exit', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}',
+      });
+      if (!response.ok || !(await response.json()).stopping) throw new Error();
+      setCommandMessage('終了を受け付けました。このタブを閉じてください。');
+    } catch {
+      setCommandMessage('終了を確認できません。');
+    }
+  }
+
   const { project, view: liveView, timeline, connection, syncedAt, empty } = useColony();
   const replay = useReplay(project?.project_id, timeline);
   const replaying = !!replay.position;
@@ -92,6 +105,7 @@ function App() {
       <div className="heading-actions" role="group" aria-label="プロジェクト制御">
         {controls.map(([command, label]) => <button key={command} type="button"
           disabled={!canControl || sending} onClick={() => void send(command)}>{label}</button>)}
+        {desktop && <button type="button" onClick={exitApp}>アプリを終了</button>}
       </div>
       {commandMessage && <p role="status">{commandMessage}</p>}
     </header>
