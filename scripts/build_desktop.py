@@ -20,6 +20,7 @@ def build():
         "--onefile", "--windowed", "--name", "AIDevColony", "--specpath", "build",
         "--paths", str(ROOT),
         "--add-data", f"{ROOT / 'frontend/dist'}{os.pathsep}frontend/dist",
+        "--add-data", f"{ROOT / 'backend/fixture_checks.py'}{os.pathsep}backend",
         "--add-data", f"{ROOT / 'backend/schema.sql'}{os.pathsep}backend",
         "--add-data", f"{ROOT / 'backend/policy.toml'}{os.pathsep}backend",
         "--add-data", f"{ROOT / 'fixtures/demo-repo'}{os.pathsep}fixtures/demo-repo",

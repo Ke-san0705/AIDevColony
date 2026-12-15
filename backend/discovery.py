@@ -24,6 +24,7 @@ from backend.bridge_adapter import (
     BRIDGE_PROVIDERS, BridgeAdapter, BridgeError, BridgeProvider, StructuredAdapter, bridge_key,
 )
 from backend.cli_adapter import CLI_PROVIDERS, CODEX, CliAdapter, CliError, CodexCliAdapter
+from backend.demo import PROJECT as DEMO_PROJECT
 from backend.demo import BRANCH, REPOSITORY, ROOT, SOURCE_PATH, usage_payload
 from backend.event_store import EventStore
 from backend.events import Event, EventDraft, EventType, JsonValue
@@ -120,9 +121,16 @@ class IsolationBlocked(Exception):
 def integration_allowed(
     verification: Event, review: Event, *, run_id: str, task_id: str,
     base_sha: str, head_sha: str, attempt: int, implementer_session: str, reviewer_session: str,
+    bundled_practice: bool = False,
 ) -> bool:
+    level = verification.payload.get("level")
+    practice = (
+        bundled_practice and task_id == f"practice-{run_id}"
+        and verification.project_id == review.project_id == DEMO_PROJECT
+    )
     return (
-        verification.type == EventType.VERIFICATION_COMPLETED
+        (level == "L2" or (level == "L1" and practice))
+        and verification.type == EventType.VERIFICATION_COMPLETED
         and verification.payload.get("passed") is True
         and verification.payload.get("test_sha") == head_sha
         and review.type == EventType.TASK_REVIEW_COMPLETED
@@ -592,6 +600,7 @@ def _discover(
                 "attempt": attempt, "stage": stage, "passed": report.exit_code == 0,
                 "exit_code": report.exit_code, "failures": failures,
                 "test_report": {"command": list(report.command), "exit_code": report.exit_code},
+                "level": None if blocked else "L2",
                 "reason": failures[1] if blocked else "rootless_docker_confirmed",
             })
             if blocked:
@@ -670,7 +679,7 @@ def _discover(
                 except (ValueError, KeyError, SyntaxError):
                     verification = emit(EventType.VERIFICATION_COMPLETED, {
                         "base_sha": base_sha, "attempt": attempt, "passed": False,
-                        "reason": "invalid_patch",
+                        "reason": "invalid_patch", "level": None,
                     })
                     return Trial(attempt, ref, verification, None, None, {}, "invalid_patch")
 
@@ -812,7 +821,11 @@ def _discover(
                         git(evidence, "reset", "--hard", head_sha)
                         postcheck, _ = verify(evidence, attempt, stage="post_integration")
                         remaining()
-                        accepted = postcheck.payload["passed"] is True and postcheck.payload["test_sha"] == head_sha
+                        accepted = (
+                            postcheck.payload.get("level") == "L2"
+                            and postcheck.payload["passed"] is True
+                            and postcheck.payload["test_sha"] == head_sha
+                        )
                         decision["post_integration_verification_id"] = postcheck.event_id
                         if accepted:
                             decision["decision"] = "approved"

@@ -20,6 +20,28 @@ function reference(value: string, repo?: string) {
   return webUrl(value) ?? (repo && /^[a-f0-9]{7,64}$/i.test(value) ? repo + '/commit/' + value : undefined);
 }
 
+const reasons = new Map([
+  ['docker_cli_missing', 'Dockerが見つかりません'],
+  ['docker_not_rootless', 'Dockerがrootlessモードではありません'],
+  ['rootless_docker_unavailable', 'rootless Dockerに接続できません'],
+  ['isolation_unavailable_on_platform', 'このOSでは隔離を利用できません'],
+  ['container_launch_failed', '検証コンテナを起動できません'],
+  ['container_verifier_unavailable', '検証コンテナを利用できません'],
+  ['container_verifier_invalid_report', '隔離検証の結果を確認できません'],
+  ['invalid_patch', '変更内容が許可条件を満たしていません'],
+]);
+
+export function assurance(fields: Record<string, unknown>) {
+  const reason = reasons.get(String(fields.reason));
+  switch (fields.level) {
+    case 'L0': return 'L0 デモ（シミュレーション）';
+    case 'L1': return 'L1 簡易検証（隔離なし）・練習用のみ' + (reason ? ' · ' + reason : '');
+    case 'L2': return 'L2 隔離検証（rootless Docker）';
+    case null: return '検証停止 · ' + (reason ?? '保証レベル未確認');
+    default: return '保証レベルの記録なし';
+  }
+}
+
 export function EvidenceFields({ fields, repo }: { fields: Record<string, unknown>; repo?: string }) {
   const refs = Array.isArray(fields.evidence_refs) ? fields.evidence_refs : [];
   const links = ['pr_url', 'commit_url', 'ci_url', 'test_url'].flatMap(key => webUrl(fields[key]) ?? []);
@@ -27,7 +49,9 @@ export function EvidenceFields({ fields, repo }: { fields: Record<string, unknow
     typeof fields[key] === 'string' ? [fields[key]] : []);
   const values = [...new Set([...refs, ...links, ...shas].filter((item): item is string => typeof item === 'string'))];
   const outcomes = [
-    typeof fields.passed === 'boolean' ? (fields.passed ? '検証成功' : '検証失敗') : undefined,
+    typeof fields.passed === 'boolean' ? assurance(fields) : undefined,
+    typeof fields.passed === 'boolean' && fields.level !== null
+      ? (fields.level === 'L0' ? 'デモ' : '') + (fields.passed ? '検証成功' : '検証失敗') : undefined,
     typeof fields.verdict === 'string' ? fields.verdict : undefined,
     typeof fields.exit_code === 'number' ? '終了コード ' + fields.exit_code : undefined,
   ].filter(Boolean);

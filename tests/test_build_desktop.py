@@ -22,6 +22,7 @@ def test_pyinstaller_data_arguments(monkeypatch, root, separator):
     args = run.call_args.args[0]
     assert [args[i + 1] for i, arg in enumerate(args) if arg == "--add-data"] == [
         f"{root / 'frontend/dist'}{separator}frontend/dist",
+        f"{root / 'backend/fixture_checks.py'}{separator}backend",
         f"{root / 'backend/schema.sql'}{separator}backend",
         f"{root / 'backend/policy.toml'}{separator}backend",
         f"{root / 'fixtures/demo-repo'}{separator}fixtures/demo-repo",

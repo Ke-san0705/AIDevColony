@@ -112,7 +112,7 @@ def run_mock_attempt(
     phases.append(LoopState.VERIFY)
     verified = verify(task_id, candidate)
     verification = emit(store, project_id, EventType.VERIFICATION_COMPLETED,
-                          {**evidence, "passed": verified}, **context)
+                          {**evidence, "passed": verified, "level": "L0", "reason": "mock_adapter"}, **context)
     results = (verification,)
     nominator = PLANNER
 

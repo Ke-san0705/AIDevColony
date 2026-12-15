@@ -131,7 +131,7 @@ export function Wizard({ enabled, finish }: { enabled: boolean; finish: () => vo
         {!ready.some(item => item.provider === selected) && <option value="">選んでください</option>}
         {ready.map(({ provider }) => <option key={provider} value={provider}>{providers[provider].name}</option>)}
       </select></label>
-      <span>18歳を成人とする修正を確認します。提案・作業はデモです。簡易検証（隔離なし）で、練習用のコピーだけを使います。</span>
+      <span>18歳を成人とする修正を確認します。提案・作業はデモです。練習用のコピーだけを使い、rootless Dockerが利用できればL2 隔離検証、利用できなければL1 簡易検証（隔離なし）を行います。</span>
       <button className="primary" disabled={!enabled || !ready.some(item => item.provider === selected)}
         onClick={run}>1課題を回す</button>
     </>}

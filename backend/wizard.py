@@ -24,6 +24,7 @@ from backend.event_store import EventStore
 from backend.events import EventDraft, EventType
 from backend.execution_control import BudgetExceeded, ExecutionControl, ExecutionStopped
 from backend.fixture_checks import failed_cases
+from backend.isolation_runner import BLOCKED, verify_fixture
 from backend.mock_adapter import BUG_TASK, MockAdapter
 from backend.policy import Operation, load_policy
 from backend.provider import Patch, ProviderTimeout
@@ -50,6 +51,24 @@ def verify_example(root: Path, source: str) -> bool:
     result = subprocess.run(command, cwd=root, env=env, timeout=15, stdin=subprocess.DEVNULL,
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     return result.returncode == 0
+
+
+def verify_practice(root: Path, source: str) -> tuple[str | None, str, bool]:
+    # Only this fixed exercise may run outside the container. Never retry a
+    # failed test, timeout or malformed verifier report at a weaker level.
+    report, failures = verify_fixture((source, BASELINE_CASES), 5, require_coverage=False)
+    if BLOCKED not in failures:
+        return "L2", "rootless_docker_confirmed", report.exit_code == 0
+    reason = failures[1]
+    if reason not in {
+        "isolation_unavailable_on_platform", "docker_cli_missing", "docker_not_rootless",
+        "rootless_docker_unavailable", "container_launch_failed", "container_verifier_unavailable",
+    }:
+        return None, reason, False
+    try:
+        return "L1", reason, verify_example(root, source)
+    except (OSError, subprocess.TimeoutExpired):
+        return "L1", reason, False
 
 
 class Assignment(BaseModel):
@@ -160,11 +179,14 @@ class Wizard:
             write_fixture(root, candidate.source, BASELINE_CASES)
             # Only canonical source from the trusted AST table reaches failed_cases.
             source, cases = read_candidate(root)
-            passed = cases == BASELINE_CASES and verify_example(root, source)
+            if cases != BASELINE_CASES:
+                raise ValueError("unexpected practice cases")
+            level, selection_reason, passed = verify_practice(root, source)
         evidence = dict(base_sha=sha256(base.encode()).hexdigest(),
                         head_sha=sha256(source.encode()).hexdigest(), attempt=1)
         verification = record(self.store, PROJECT, EventType.VERIFICATION_COMPLETED,
-                              dict(**evidence, passed=passed, test_sha=evidence["head_sha"], level="L1"), **context)
+                              dict(**evidence, passed=passed, test_sha=evidence["head_sha"], level=level,
+                                   reason=selection_reason), **context)
         if not passed:
             return "failed"
 
@@ -198,7 +220,7 @@ class Wizard:
                           session_ref=session, verdict=result.value.verdict)
             accepted = integration_allowed(
                 verification, review, run_id=run, task_id=task, **evidence,
-                implementer_session="demo", reviewer_session=session,
+                bundled_practice=True, implementer_session="demo", reviewer_session=session,
             )
             if result.value.verdict == "changes_requested":
                 return "rejected"
