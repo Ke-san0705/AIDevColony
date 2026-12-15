@@ -71,7 +71,15 @@ def test_desktop_lifecycle(monkeypatch, tmp_path):
     with TestClient(server.config.app, base_url="http://127.0.0.1:12345",
                     client=("127.0.0.1", 1234)) as client:
         assert "adc-desktop" in client.get("/").text
-        assert client.get("/api/projects").status_code == 200
+        projects = client.get("/api/projects").json()
+        assert [project["project_id"] for project in projects] == ["local-demo"]
+        snapshot = client.get("/api/projects/local-demo/snapshot/ui").json()
+        assert snapshot["mode"]["value"] == "demo"
+        assert len(snapshot["agents"]) == 3
+        assert client.post("/api/desktop/settings", json={}).json() == {"reviewer": None}
+        for action in ("detect", "practice"):
+            assert client.post("/api/desktop/" + action, json={},
+                               headers={"Origin": "https://example.org"}).status_code == 403
         url = "/api/desktop/exit"
         assert client.post(url, json={}, headers={"Origin": "https://example.org"}).status_code == 403
         assert client.post(url, content="").status_code == 415
